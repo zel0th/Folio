@@ -49,6 +49,11 @@ final class LibrarySplitController: NSSplitViewController {
     private var hasInitialGeometry = false
     private var geometryScheduled = false
     private var applyingGeometry = false
+    private var sidebarWidthConstraint: NSLayoutConstraint?
+    private var inspectorWidthConstraint: NSLayoutConstraint?
+    private var pendingSidebarWidth: CGFloat?
+    private var pendingInspectorWidth: CGFloat?
+    private var widthUpdateScheduled = false
     private var resizeObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?
     private weak var observedWindow: NSWindow?
@@ -115,8 +120,8 @@ final class LibrarySplitController: NSSplitViewController {
         addSplitViewItem(inspectorItem)
         resizeObserver = NotificationCenter.default.addObserver(
             forName: NSSplitView.didResizeSubviewsNotification, object: splitView, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.didResize() }
+        ) { [weak self] notification in
+            MainActor.assumeIsolated { self?.didResize(notification) }
         }
     }
 
@@ -128,7 +133,7 @@ final class LibrarySplitController: NSSplitViewController {
         collectionHost.rootView = AnyView(collection.environment(\.self, environment))
         inspectorHost.rootView = AnyView(inspector.environment(\.self, environment))
         let visibilityChanged = requestedSidebarVisible != sidebarVisible || requestedInspectorVisible != inspectorVisible
-        if visibilityChanged { rememberWidths() }
+        if visibilityChanged { capturePaneWidths(dividerIndex: nil) }
         requestedSidebarVisible = sidebarVisible
         requestedInspectorVisible = inspectorVisible
         if visibilityChanged || !hasInitialGeometry { scheduleGeometry() }
@@ -166,59 +171,97 @@ final class LibrarySplitController: NSSplitViewController {
             guard !self.isInvalidated, self.view.window != nil, self.splitView.bounds.width > 2 else { return }
             self.observeWindow()
             self.applyingGeometry = true
+            self.installWidthConstraints()
+            self.sidebarWidthConstraint?.constant = self.rememberedSidebarWidth
+            self.inspectorWidthConstraint?.constant = self.rememberedInspectorWidth
+            self.sidebarWidthConstraint?.isActive = self.requestedSidebarVisible
+            self.inspectorWidthConstraint?.isActive = self.requestedInspectorVisible
+            self.pendingSidebarWidth = nil
+            self.pendingInspectorWidth = nil
             self.sidebarItem.isCollapsed = !self.requestedSidebarVisible
             self.inspectorItem.isCollapsed = !self.requestedInspectorVisible
             self.view.layoutSubtreeIfNeeded()
-            // AppKit may add decoration/material subviews alongside the panes.
-            // Divider indices belong to arrangedSubviews, not all subviews.
-            if self.splitView.arrangedSubviews.count == 3 {
-                let panes = self.splitView.arrangedSubviews
-                self.traceGeometry("before positions")
-                if self.requestedSidebarVisible {
-                    self.splitView.setPosition(self.rememberedSidebarWidth, ofDividerAt: 0)
-                    self.traceGeometry("after sidebar setPosition")
-                    self.view.layoutSubtreeIfNeeded()
-                    self.traceGeometry("after sidebar layout")
-                }
-                if self.requestedInspectorVisible {
-                    // The modern AppKit design may use a zero-width divider
-                    // even when dividerThickness reports a traditional pixel.
-                    let gap = max(0, panes[2].frame.minX - panes[1].frame.maxX)
-                    self.splitView.setPosition(self.splitView.bounds.maxX - self.rememberedInspectorWidth - gap,
-                                               ofDividerAt: 1)
-                    self.traceGeometry("after inspector setPosition")
-                }
-            }
-            self.view.layoutSubtreeIfNeeded()
-            self.traceGeometry("after final layout")
+            self.traceGeometry("after width preferences")
             self.hasInitialGeometry = true
             self.applyingGeometry = false
-            self.rememberWidths()
         }
     }
 
-    private func rememberWidths() {
+    private func installWidthConstraints() {
+        guard sidebarWidthConstraint == nil else { return }
+        let panes = splitView.arrangedSubviews
+        guard panes.count == 3 else { return }
+        let sidebar = panes[0].widthAnchor.constraint(equalToConstant: rememberedSidebarWidth)
+        let inspector = panes[2].widthAnchor.constraint(equalToConstant: rememberedInspectorWidth)
+        for constraint in [sidebar, inspector] {
+            // Below native divider-drag priorities (490/510), but above the
+            // split items' holding priorities. These preserve an explicit pane
+            // width after the next Auto Layout pass without preventing a drag.
+            constraint.priority = NSLayoutConstraint.Priority(450)
+        }
+        sidebar.identifier = "Folio.library.sidebar.preferredWidth"
+        inspector.identifier = "Folio.library.inspector.preferredWidth"
+        sidebarWidthConstraint = sidebar
+        inspectorWidthConstraint = inspector
+    }
+
+    private func capturePaneWidths(dividerIndex: Int?) {
         guard hasInitialGeometry, !applyingGeometry, !isInvalidated else { return }
         let panes = splitView.arrangedSubviews
         guard panes.count == 3 else { return }
-        // Store the split panes' widths, which are the coordinates setPosition
-        // accepts. Hosting views may be inset inside AppKit's material wrappers.
-        // Remembering the host width would subtract that inset on every restore.
-        if !sidebarItem.isCollapsed, sidebarHost.view.frame.width >= 210 {
+        // Frame changes notify synchronously during a native drag/setPosition.
+        // Capture both sequential divider moves before the queued flush. An
+        // intervening solver reset to the OLD constant must not erase a target.
+        if dividerIndex == nil || dividerIndex == 0,
+           !sidebarItem.isCollapsed, sidebarHost.view.frame.width >= 210,
+           let constraint = sidebarWidthConstraint,
+           abs(panes[0].frame.width - constraint.constant) > 0.5 {
+            pendingSidebarWidth = panes[0].frame.width
             rememberedSidebarWidth = panes[0].frame.width
         }
-        if !inspectorItem.isCollapsed, inspectorHost.view.frame.width >= 255 {
+        if dividerIndex == nil || dividerIndex == 1,
+           !inspectorItem.isCollapsed, inspectorHost.view.frame.width >= 255,
+           let constraint = inspectorWidthConstraint,
+           abs(panes[2].frame.width - constraint.constant) > 0.5 {
+            pendingInspectorWidth = panes[2].frame.width
             rememberedInspectorWidth = panes[2].frame.width
+        }
+        if pendingSidebarWidth != nil || pendingInspectorWidth != nil { scheduleWidthUpdate() }
+    }
+
+    private func scheduleWidthUpdate() {
+        guard !isInvalidated, !widthUpdateScheduled else { return }
+        widthUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.widthUpdateScheduled = false
+            guard !self.isInvalidated, !self.geometryScheduled else { return }
+            self.applyingGeometry = true
+            if let width = self.pendingSidebarWidth { self.sidebarWidthConstraint?.constant = width }
+            if let width = self.pendingInspectorWidth { self.inspectorWidthConstraint?.constant = width }
+            self.pendingSidebarWidth = nil
+            self.pendingInspectorWidth = nil
+            self.sidebarWidthConstraint?.isActive = !self.sidebarItem.isCollapsed
+            self.inspectorWidthConstraint?.isActive = !self.inspectorItem.isCollapsed
+            self.view.layoutSubtreeIfNeeded()
+            self.applyingGeometry = false
         }
     }
 
-    private func didResize() {
+    private func didResize(_ notification: Notification) {
         guard !isInvalidated, !applyingGeometry, !geometryScheduled, hasInitialGeometry else { return }
-        rememberWidths()
+        let dividerIndex = (notification.userInfo?["NSSplitViewDividerIndex"] as? NSNumber)?.intValue
+        if ProcessInfo.processInfo.environment["FOLIO_SPLIT_DIAGNOSTICS"] == "1" {
+            print("SPLIT resize notification: \(notification.userInfo ?? [:]), panes=\(splitView.arrangedSubviews.map(\.frame))")
+        }
+        capturePaneWidths(dividerIndex: dividerIndex)
         let sidebar = !sidebarItem.isCollapsed, inspector = !inspectorItem.isCollapsed
         guard sidebar != requestedSidebarVisible || inspector != requestedInspectorVisible else { return }
         requestedSidebarVisible = sidebar
         requestedInspectorVisible = inspector
+        // Native collapse/expand also enables/disables width preferences, but
+        // only after AppKit has left the resize/layout notification callback.
+        scheduleWidthUpdate()
         notificationGeneration += 1
         let generation = notificationGeneration
         DispatchQueue.main.async { [weak self] in
@@ -232,6 +275,8 @@ final class LibrarySplitController: NSSplitViewController {
         guard !isInvalidated else { return }
         isInvalidated = true
         notificationGeneration += 1
+        pendingSidebarWidth = nil
+        pendingInspectorWidth = nil
         onVisibilityChange = nil
         if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
