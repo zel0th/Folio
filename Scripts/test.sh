@@ -36,6 +36,11 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -o "$TEST_ROOT/reader-tests"
 "$TEST_ROOT/reader-tests"
 
+swiftc -D FOLIO_READER_WEBKIT_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/EPUBContinuousReader.swift \
+    Tests/Integration/ReaderWebKitRegression.swift -o "$TEST_ROOT/reader-webkit-tests"
+"$TEST_ROOT/reader-webkit-tests"
+
 swiftc -D FOLIO_SYNTAX_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/SyntaxHighlighter.swift Tests/Integration/SyntaxRegression.swift \
     -o "$TEST_ROOT/syntax-tests"

@@ -31,13 +31,13 @@ cp "$PROJECT_ROOT/Resources/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.
 xattr -cr "$APP_PATH"
 codesign --force --deep --sign - "$APP_PATH"
 codesign --verify --deep --strict "$APP_PATH"
-lipo -verify_arch arm64 "$APP_PATH/Contents/MacOS/Folio"
+lipo "$APP_PATH/Contents/MacOS/Folio" -verify_arch arm64
 RELEASE_ROOT="$STAGING_ROOT/Folio-$VERSION"
 rm -rf "$RELEASE_ROOT"
 mkdir -p "$RELEASE_ROOT/Source"
 ditto --norsrc --noextattr --noqtn "$APP_PATH" "$RELEASE_ROOT/Folio.app"
 cp "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/LICENSE" "$RELEASE_ROOT/"
-for item in Package.swift .gitignore README.md LICENSE Sources Tests Scripts Resources; do
+for item in Package.swift .gitignore .github README.md LICENSE ReleaseNotes Sources Tests Scripts Resources; do
     cp -R "$PROJECT_ROOT/$item" "$RELEASE_ROOT/Source/"
 done
 ARCHIVE="$DIST_ROOT/Folio-$VERSION-macOS-arm64.zip"

@@ -35,6 +35,8 @@ jobs:
         run: ./Scripts/test.sh
       - name: Build and verify ARM64 application
         run: ./Scripts/build-app.sh
+      - name: Launch native application with disposable books
+        run: python3 Scripts/smoke-app.py
       - name: Checksums
         run: cd dist && shasum -a 256 Folio-*-macOS-arm64.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
