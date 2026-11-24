@@ -216,6 +216,12 @@ private final class LayoutRegressionDriver: ObservableObject {
             return BookItem(id: book.id, metadata: metadata, coverData: book.coverData, fileSize: book.fileSize)
         }
         for store in stores { store.books = expanded; store.selection = expanded.first?.id }
+        if let library = windows[0] {
+            library.setContentSize(NSSize(width: 1000, height: 680))
+            dark = false
+            try await settle(250)
+            try await captureContent(of: library, name: "library-standalone")
+        }
         openWindow(1)
         openWindow(2)
         for _ in 0..<80 {
@@ -315,10 +321,52 @@ private final class LayoutRegressionDriver: ObservableObject {
             .map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
     }
 
+    private func logWindowHierarchy(_ window: NSWindow, name: String) {
+        guard let content = window.contentView else {
+            print("VIEW TREE \(name): missing content view")
+            return
+        }
+        let root = content.superview ?? content
+        let guideFrame = (window.contentLayoutGuide as? NSLayoutGuide)?.layoutFrame
+        print("VIEW TREE \(name): window=\(window.windowNumber), appActive=\(NSApp.isActive), key=\(window.isKeyWindow), main=\(window.isMainWindow), frame=\(window.frame), contentLayoutRect=\(window.contentLayoutRect), contentLayoutGuide=\(String(describing: guideFrame))")
+        // Breadth-first traversal includes titlebar/material siblings before
+        // deep SwiftUI content can consume the bounded diagnostic budget.
+        var pending: [(view: NSView, depth: Int, path: String)] = [(root, 0, "0")]
+        var cursor = 0
+        var truncated = false
+        while cursor < pending.count && cursor < 200 {
+            let entry = pending[cursor]
+            cursor += 1
+            let view = entry.view
+            let className = String(String(reflecting: type(of: view)).prefix(200))
+            print("VIEW \(entry.path) class=\(className), frame=\(view.frame), bounds=\(view.bounds), windowRect=\(view.convert(view.bounds, to: nil)), hidden=\(view.isHidden), ancestorHidden=\(view.isHiddenOrHasHiddenAncestor), alpha=\(view.alphaValue), safeAreaInsets=\(view.safeAreaInsets)")
+            if let scroll = view as? NSScrollView {
+                let clip = scroll.contentView
+                print("  SCROLL \(entry.path) contentInsets=\(scroll.contentInsets), scrollerInsets=\(scroll.scrollerInsets), automaticallyAdjustsContentInsets=\(scroll.automaticallyAdjustsContentInsets), contentSize=\(scroll.contentSize), clipClass=\(String(reflecting: type(of: clip))), clipFrame=\(clip.frame), clipBounds=\(clip.bounds), clipInsets=\(clip.contentInsets), documentFrame=\(String(describing: scroll.documentView?.frame))")
+            }
+            if let material = view as? NSVisualEffectView {
+                print("  MATERIAL \(entry.path) material=\(material.material.rawValue), blendingMode=\(material.blendingMode.rawValue), state=\(material.state.rawValue), emphasized=\(material.isEmphasized)")
+            }
+            if entry.depth < 10 {
+                for (index, child) in view.subviews.enumerated() {
+                    guard pending.count < 200 else { truncated = true; break }
+                    pending.append((child, entry.depth + 1, entry.path + ".\(index)"))
+                }
+            } else if !view.subviews.isEmpty {
+                truncated = true
+            }
+        }
+        print("END VIEW TREE \(name): views=\(cursor), maxDepth=10, truncated=\(truncated)")
+    }
+
     private func captureContent(of window: NSWindow, name: String) async throws {
         // cacheDisplay misses SwiftUI's compositor-owned layers. Capture only
         // this fixture window by its Window Server ID, never the full desktop.
         try require(window.isVisible && window.windowNumber > 0, "Snapshot fixture window is not visible")
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        try await settle(250)
+        logWindowHierarchy(window, name: name)
         let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent("build/LayoutSnapshots", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

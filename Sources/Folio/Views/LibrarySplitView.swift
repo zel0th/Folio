@@ -130,18 +130,8 @@ final class LibrarySplitController: NSSplitViewController {
         guard !isInvalidated else { return }
         _ = view
         sidebarHost.rootView = AnyView(sidebar.environment(\.self, environment))
-        if #available(macOS 27, *) {
-            // The surrounding scene already draws its toolbar and tab-bar
-            // backing. Avoid a second opaque top scroll-edge mask inside the
-            // hosted collection and inspector panes.
-            collectionHost.rootView = AnyView(collection.environment(\.self, environment)
-                .scrollEdgeEffectHidden(true, for: .top))
-            inspectorHost.rootView = AnyView(inspector.environment(\.self, environment)
-                .scrollEdgeEffectHidden(true, for: .top))
-        } else {
-            collectionHost.rootView = AnyView(collection.environment(\.self, environment))
-            inspectorHost.rootView = AnyView(inspector.environment(\.self, environment))
-        }
+        collectionHost.rootView = AnyView(collection.environment(\.self, environment))
+        inspectorHost.rootView = AnyView(inspector.environment(\.self, environment))
         let visibilityChanged = requestedSidebarVisible != sidebarVisible || requestedInspectorVisible != inspectorVisible
         if visibilityChanged { capturePaneWidths(dividerIndex: nil) }
         requestedSidebarVisible = sidebarVisible
