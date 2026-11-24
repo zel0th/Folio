@@ -32,6 +32,11 @@ swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/WindowLifecyc
 "$TEST_ROOT/window-tests"
 
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/LibrarySplitView.swift Tests/Integration/LibrarySplitRegression.swift \
+    -o "$TEST_ROOT/library-split-tests"
+FOLIO_SPLIT_DIAGNOSTICS=1 "$TEST_ROOT/library-split-tests"
+
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/ReaderDocumentBuilder.swift Tests/Integration/ReaderRegression.swift \
     -o "$TEST_ROOT/reader-tests"
 "$TEST_ROOT/reader-tests"
@@ -80,3 +85,84 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" Sources/Folio/LibraryCatalogCache.swift \
     Tests/Integration/LibraryCacheRegression.swift -o "$TEST_ROOT/cache-tests"
 "$TEST_ROOT/cache-tests" "$PROJECT_ROOT/build/Fixtures"
+
+# Exercise the actual application views in native SwiftUI windows. The test
+# supplies its own @main App, so exclude only the normal application entry point.
+LAYOUT_SOURCES=()
+for source in Sources/Folio/*.swift Sources/Folio/Views/*.swift; do
+    if [[ "$source" != "Sources/Folio/FolioApp.swift" ]]; then
+        LAYOUT_SOURCES+=("$source")
+    fi
+done
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    "${LAYOUT_SOURCES[@]}" Tests/Integration/LayoutRegression.swift \
+    -o "$TEST_ROOT/layout-tests"
+
+# Set preference and temporary-file roots before SwiftUI or Foundation starts.
+# The runner copies fixtures again and checks that its EPUBs remain unchanged.
+LAYOUT_TEST_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/folio-layout-run.XXXXXX")"
+trap 'rm -rf "$LAYOUT_TEST_DIRECTORY"' EXIT
+mkdir -p "$LAYOUT_TEST_DIRECTORY/Home" "$LAYOUT_TEST_DIRECTORY/Tmp"
+CFFIXED_USER_HOME="$LAYOUT_TEST_DIRECTORY/Home" \
+    TMPDIR="$LAYOUT_TEST_DIRECTORY/Tmp/" \
+    python3 - "$TEST_ROOT/layout-tests" "$PROJECT_ROOT/build/Fixtures" "$LAYOUT_TEST_DIRECTORY" <<'PY'
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import uuid
+
+source, fixtures, root = map(Path, sys.argv[1:])
+app = root / "Folio Layout Regression.app"
+contents = app / "Contents"
+executable = contents / "MacOS" / "layout-tests"
+executable.parent.mkdir(parents=True)
+shutil.copy2(source, executable)
+identifier = "com.zel0th.Folio.LayoutTests." + uuid.uuid4().hex
+with (contents / "Info.plist").open("wb") as stream:
+    plistlib.dump({
+        "CFBundleIdentifier": identifier,
+        "CFBundleName": "Folio Layout Regression",
+        "CFBundleDisplayName": "Folio Layout Regression",
+        "CFBundleExecutable": executable.name,
+        "CFBundlePackageType": "APPL",
+        "CFBundleVersion": "1",
+        "CFBundleShortVersionString": "1.0",
+        "LSMinimumSystemVersion": "14.0",
+        "NSPrincipalClass": "NSApplication",
+        "NSHighResolutionCapable": True,
+    }, stream)
+
+# Keep the existing absolute regression-dylib rpath. Packaging supplies the
+# normal AppKit/SwiftUI launch context without changing application sources.
+subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app)],
+               check=True, timeout=60)
+print("START layout regression: launching disposable application bundle", flush=True)
+environment = os.environ.copy()
+environment["FOLIO_LAYOUT_FIXTURES"] = str(fixtures)
+try:
+    subprocess.run([
+        str(executable),
+        "-ApplePersistenceIgnoreState", "YES",
+        "-NSQuitAlwaysKeepsWindows", "NO",
+        "-NSShouldRestoreWindows", "NO",
+    ], env=environment, check=True, timeout=120)
+except subprocess.TimeoutExpired:
+    print("FAIL layout regression: external 120-second process timeout", file=sys.stderr, flush=True)
+    sys.exit(2)
+except subprocess.CalledProcessError as error:
+    print(f"FAIL layout regression: process exited with status {error.returncode}", file=sys.stderr, flush=True)
+    sys.exit(error.returncode if error.returncode > 0 else 1)
+finally:
+    # Clean only this run's unique domain if macOS ignored CFFIXED_USER_HOME.
+    try:
+        subprocess.run(["/usr/bin/defaults", "delete", identifier],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=False, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+PY
