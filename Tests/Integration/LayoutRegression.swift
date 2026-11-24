@@ -30,13 +30,8 @@ private struct LayoutRegressionApp: App {
     }
 
     var body: some Scene {
-        if #available(macOS 15.0, *) {
-            primaryWindow.defaultLaunchBehavior(.presented)
-            secondaryWindows.defaultLaunchBehavior(.suppressed)
-        } else {
-            primaryWindow
-            secondaryWindows
-        }
+        primaryWindow.defaultLaunchBehavior(.presented)
+        secondaryWindows.defaultLaunchBehavior(.suppressed)
     }
 
     private var primaryWindow: some Scene {
