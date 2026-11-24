@@ -5,6 +5,15 @@ import WebKit
 // This runner tests the reader without loading the application or user defaults.
 func L(_ source: String) -> String { source }
 
+private final class ReaderFrameProbe: NSObject, WKScriptMessageHandler {
+    var frames: [String: WKFrameInfo] = [:]
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard !message.frameInfo.isMainFrame, let heading = message.body as? String, !heading.isEmpty else { return }
+        frames[heading] = message.frameInfo
+    }
+}
+
 @main
 @MainActor
 enum ReaderWebKitRegression {
@@ -25,12 +34,18 @@ enum ReaderWebKitRegression {
         fatalError("TIMEOUT reader WebKit: \(description)")
     }
 
-    static func evaluate(_ source: String, in webView: WKWebView) -> Any? {
+    static func evaluate(_ source: String, in webView: WKWebView, frame: WKFrameInfo? = nil) -> Any? {
         var result: Result<Any, Error>?
-        webView.callAsyncJavaScript(source, arguments: [:], in: nil, in: .defaultClient) { result = $0 }
+        webView.callAsyncJavaScript(source, arguments: [:], in: frame, in: .defaultClient) { result = $0 }
         let deadline = Date().addingTimeInterval(5)
         while result == nil && Date() < deadline { pump() }
         if case .success(let value)? = result { return value }
+        if case .failure(let error)? = result {
+            let detail = error as NSError
+            print("JavaScript evaluation failed in \(frame?.request.url?.absoluteString ?? "main frame"): \(detail), \(detail.userInfo); source: \(source)")
+        } else {
+            print("JavaScript evaluation timed out in \(frame?.request.url?.absoluteString ?? "main frame"); source: \(source)")
+        }
         return nil
     }
 
@@ -60,6 +75,13 @@ enum ReaderWebKitRegression {
 
         let coordinator = EPUBContinuousReader.Coordinator()
         let webView = EPUBContinuousReader.makeWebView(coordinator: coordinator)
+        // Local file frames are separate origins. Record their actual frame
+        // identities instead of bypassing WebKit's same-origin isolation.
+        let probe = ReaderFrameProbe()
+        webView.configuration.userContentController.add(probe, contentWorld: .defaultClient, name: "folioTestProbe")
+        webView.configuration.userContentController.addUserScript(WKUserScript(
+            source: "if (window !== window.top) window.webkit.messageHandlers.folioTestProbe.postMessage(document.querySelector('h1')?.textContent || '')",
+            injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient))
         webView.frame = NSRect(x: 0, y: 0, width: 900, height: 650)
         let window = NSWindow(contentRect: webView.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -67,6 +89,7 @@ enum ReaderWebKitRegression {
         window.orderFrontRegardless()
         defer {
             EPUBContinuousReader.dismantleNSView(webView, coordinator: coordinator)
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "folioTestProbe", contentWorld: .defaultClient)
             window.orderOut(nil)
             window.close()
         }
@@ -86,18 +109,25 @@ enum ReaderWebKitRegression {
         expect(webView.configuration.defaultWebpagePreferences.allowsContentJavaScript == false, "EPUB scripting is disabled")
         expect(!webView.configuration.websiteDataStore.isPersistent, "reader uses a private data store")
         expect((evaluate("return document.querySelectorAll('iframe').length", in: webView) as? Int) == 2, "one shell contains both chapters")
-        expect((evaluate("return document.querySelector('iframe').contentDocument.documentElement.getAttribute('data-book-code') === null", in: webView) as? Bool) == true,
+        eventually("first chapter frame can be inspected in its own origin") { probe.frames["First chapter"] != nil }
+        let firstFrame = probe.frames["First chapter"]!
+        eventually("image error event has completed") {
+            (evaluate("return document.images[0].complete", in: webView, frame: firstFrame) as? Bool) == true
+        }
+        expect((evaluate("return document.querySelector('script') !== null && document.querySelector('img[onerror]') !== null", in: webView, frame: firstFrame) as? Bool) == true,
+               "script and event-handler fixtures are present in the actual chapter")
+        expect((evaluate("return document.documentElement.getAttribute('data-book-code') === null", in: webView, frame: firstFrame) as? Bool) == true,
                "book scripts and event handlers never execute")
 
         let shellURL = webView.url
         pump(0.25)
         let navigationCount = navigated.count
-        _ = evaluate("document.querySelector('iframe').contentDocument.getElementById('external').click()", in: webView)
+        _ = evaluate("document.getElementById('external').click()", in: webView, frame: firstFrame)
         pump(0.25)
         expect(webView.url == shellURL, "external link cannot navigate the reader")
         expect(navigated.count == navigationCount, "external link does not become a chapter selection")
 
-        _ = evaluate("document.querySelector('iframe').contentDocument.getElementById('next').click()", in: webView)
+        _ = evaluate("document.getElementById('next').click()", in: webView, frame: firstFrame)
         eventually("chapter link routes through the native delegate") {
             navigated.contains { ReaderDocumentBuilder.canonicalPath($0) == ReaderDocumentBuilder.canonicalPath(second) && $0.fragment == "target" }
         }
