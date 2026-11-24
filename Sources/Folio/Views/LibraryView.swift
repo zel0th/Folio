@@ -1,0 +1,380 @@
+import SwiftUI
+import AppKit
+import FolioCore
+
+struct LibraryView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var preferences = AppPreferences.shared
+    @FolioState private var viewStyle = 0
+    @FolioState private var inspectorVisible = true
+    @FolioState private var collapsedListGroups: Set<String> = []
+    @FolioState private var expandedSidebarGroups: Set<String> = []
+
+    private var sidebarAuthors: [LibraryAuthorNode] { LibraryTree.authors(store.books, includeCoauthors: true) }
+    private var listAuthors: [LibraryAuthorNode] { LibraryTree.authors(store.filteredBooks, includeCoauthors: false) }
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar.navigationSplitViewColumnWidth(min: 210, ideal: 255, max: 420)
+        } detail: {
+            collection
+        }
+        .navigationTitle(L("Библиотека"))
+        .tint(.orange)
+        .frame(minWidth: 980, minHeight: 650)
+        .onChange(of: store.filter) { _, _ in
+            if !store.filteredBooks.contains(where: { $0.id == store.selection }) { store.selection = store.filteredBooks.first?.id }
+        }
+        .alert(L("Не удалось выполнить действие"), isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
+            Button(L("Понятно"), role: .cancel) { store.errorMessage = nil }
+        } message: { Text(store.errorMessage ?? "") }
+    }
+
+    private var sidebar: some View {
+        List(selection: Binding<LibraryFilter?>(get: { store.filter }, set: { if let value = $0 {
+            store.filter = value
+            if case .book(let url) = value { store.selection = url }
+        } })) {
+            Section(L("Библиотека")) {
+                Label(L("Все книги"), systemImage: "books.vertical").badge(store.books.count).tag(LibraryFilter.all)
+            }
+            if !sidebarAuthors.isEmpty {
+                Section(L("Авторы")) {
+                    ForEach(sidebarAuthors) { author in
+                        DisclosureGroup(isExpanded: sidebarExpansion("author:" + author.id)) {
+                            ForEach(author.cycles) { cycle in
+                                DisclosureGroup(isExpanded: sidebarExpansion("cycle:" + author.id + "\u{1F}" + cycle.id)) {
+                                    ForEach(cycle.books) { book in sidebarBook(book) }
+                                } label: {
+                                    Label(cycle.name, systemImage: "square.stack").lineLimit(1).help(cycle.name)
+                                }
+                                .tag(LibraryFilter.authorSeries(author.author, cycle.name))
+                            }
+                            ForEach(author.standalone) { book in sidebarBook(book) }
+                        } label: {
+                            Label(authorName(author.author), systemImage: "person").lineLimit(1).help(authorName(author.author))
+                        }
+                        .tag(LibraryFilter.author(author.author))
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button(action: store.chooseLibrary) {
+                    Label(L(store.libraryURL == nil ? "Выбрать папку" : "Папка библиотеки"), systemImage: "folder")
+                }.buttonStyle(.borderless).disabled(store.isBusy)
+                if store.hasExcludedBooks {
+                    Button(action: store.restoreExcludedBooks) {
+                        Label(L("Восстановить скрытые книги"), systemImage: "eye")
+                    }.buttonStyle(.borderless).font(.caption).disabled(store.isBusy)
+                }
+                if let folder = store.libraryURL {
+                    Text(folder.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(folder.path)
+                }
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func sidebarBook(_ book: BookItem) -> some View {
+        Label(bookTitle(book), systemImage: "book.closed")
+            .lineLimit(1).help(book.metadata.title)
+            .tag(LibraryFilter.book(book.id))
+            .onTapGesture(count: 2) { openBook(book, mode: "reader") }
+            .contextMenu { bookMenu(book) }
+    }
+
+    private var collection: some View {
+        VStack(spacing: 0) {
+            collectionContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            HStack(spacing: 8) {
+                if store.isBusy { ProgressView().controlSize(.small) }
+                Text(store.status.isEmpty ? LFormat("Книг: %d", store.filteredBooks.count) : store.status).lineLimit(1)
+                Spacer()
+                Text("EPUB").fontWeight(.medium)
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
+        }
+        .searchable(text: $store.query, placement: .toolbar, prompt: L("Название, автор или цикл"))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: store.importBooks) { Label(L("Добавить EPUB"), systemImage: "plus") }
+                    .help(L("Добавить EPUB в библиотеку (⌘O)")).disabled(store.isBusy)
+                Button(action: store.refresh) { Label(L("Обновить"), systemImage: "arrow.clockwise") }
+                    .help(L("Обновить библиотеку")).disabled(store.isBusy || store.libraryURL == nil)
+                Picker(L("Вид"), selection: $viewStyle) {
+                    Image(systemName: "square.grid.2x2").tag(0).help(L("Обложки"))
+                    Image(systemName: "list.bullet.indent").tag(1).help(L("Дерево книг"))
+                }.pickerStyle(.segmented).frame(width: 76)
+                Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }
+                    .help(L("Показать сведения о книге"))
+            }
+        }
+        .inspector(isPresented: $inspectorVisible) {
+            if let book = store.selectedBook {
+                BookInspector(book: book, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor)
+            } else {
+                ContentUnavailableView(L("Выберите книгу"), systemImage: "book.closed", description: Text(L("Здесь появятся обложка и сведения.")))
+            }
+        }
+        .inspectorColumnWidth(min: 255, ideal: 320, max: 720)
+    }
+
+    @ViewBuilder private var collectionContent: some View {
+        if store.books.isEmpty && !store.isBusy {
+            ContentUnavailableView {
+                Label(L("Место для ваших книг"), systemImage: "books.vertical")
+            } description: {
+                Text(L("Выберите папку с EPUB или добавьте книги.\nВсе книги хранятся в одном каталоге."))
+            } actions: {
+                HStack {
+                    Button(L("Выбрать папку"), action: store.chooseLibrary)
+                    Button(L("Добавить EPUB…"), action: store.importBooks).buttonStyle(.borderedProminent)
+                }
+            }
+        } else if store.filteredBooks.isEmpty && !store.isBusy {
+            ContentUnavailableView.search(text: store.query)
+        } else if viewStyle == 0 {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 205), spacing: 24)], alignment: .leading, spacing: 28) {
+                    ForEach(store.filteredBooks) { book in
+                        Button { store.selection = book.id; inspectorVisible = true } label: {
+                            BookTile(book: book, isSelected: store.selection == book.id)
+                        }
+                        .buttonStyle(.plain)
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { openBook(book, mode: "reader") })
+                        .contextMenu { bookMenu(book) }
+                        .accessibilityLabel("\(book.metadata.title), \(book.metadata.authors.joined(separator: ", "))")
+                    }
+                }.padding(28)
+            }
+        } else {
+            treeList
+        }
+    }
+
+    private var treeList: some View {
+        List(selection: $store.selection) {
+            ForEach(listAuthors) { author in
+                DisclosureGroup(isExpanded: listExpansion("author:" + author.id)) {
+                    ForEach(author.cycles) { cycle in
+                        DisclosureGroup(isExpanded: listExpansion("cycle:" + author.id + "\u{1F}" + cycle.id)) {
+                            ForEach(cycle.books) { book in listBook(book) }
+                        } label: {
+                            HStack {
+                                Label(cycle.name, systemImage: "square.stack").font(.headline)
+                                Spacer()
+                                Text("\(cycle.books.count)").foregroundStyle(.secondary).monospacedDigit()
+                            }.padding(.vertical, 7)
+                        }
+                    }
+                    ForEach(author.standalone) { book in listBook(book) }
+                } label: {
+                    HStack {
+                        Label(authorName(author.author), systemImage: "person").font(.headline)
+                        Spacer()
+                        Text("\(author.books.count)").foregroundStyle(.secondary).monospacedDigit()
+                    }.padding(.vertical, 9)
+                }
+            }
+        }.listStyle(.inset)
+    }
+
+    private func listBook(_ book: BookItem) -> some View {
+        HStack(spacing: 14) {
+            CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "", compact: true).frame(width: 35, height: 49)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(bookTitle(book)).font(.body.weight(.medium)).lineLimit(2)
+                if book.metadata.authors.count > 1 {
+                    Text(book.metadata.authors.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 12)
+            Text(book.metadata.publicationYear).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
+        }
+        .padding(.vertical, 5).contentShape(Rectangle()).tag(book.id)
+        .onTapGesture(count: 2) { openBook(book, mode: "reader") }
+        .contextMenu { bookMenu(book) }
+    }
+
+    private func openBook(_ book: BookItem, mode: String) {
+        openWindow(id: "book", value: BookOpenRequest(url: book.id, mode: mode))
+    }
+
+    private func filterByAuthor(_ author: String) {
+        // Match the same normalized author value used by the sidebar tags.
+        let name = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.query = ""
+        store.filter = .author(name)
+        expandedSidebarGroups.insert("author:" + name)
+        for group in LibraryTree.authors(store.filteredBooks, includeCoauthors: false) {
+            collapsedListGroups.remove("author:" + group.id)
+            for cycle in group.cycles {
+                collapsedListGroups.remove("cycle:" + group.id + "\u{1F}" + cycle.id)
+            }
+        }
+        if !store.filteredBooks.contains(where: { sameBookURL($0.id, store.selection) }) {
+            store.selection = store.filteredBooks.first?.id
+        }
+    }
+
+    @ViewBuilder private func bookMenu(_ book: BookItem) -> some View {
+        Button(L("Читать"), systemImage: "book") { openBook(book, mode: "reader") }
+        Button(L("Редактировать"), systemImage: "square.and.pencil") { openBook(book, mode: "metadata") }
+        Divider()
+        Button(L("Показать в Finder"), systemImage: "folder") { store.reveal(book) }
+        Button(L("Удалить книгу…"), systemImage: "trash", role: .destructive) { store.requestRemoval(book) }
+    }
+
+    private func sidebarExpansion(_ key: String) -> Binding<Bool> {
+        Binding(get: { expandedSidebarGroups.contains(key) }, set: { if $0 { expandedSidebarGroups.insert(key) } else { expandedSidebarGroups.remove(key) } })
+    }
+    private func listExpansion(_ key: String) -> Binding<Bool> {
+        Binding(get: { !collapsedListGroups.contains(key) }, set: { if $0 { collapsedListGroups.remove(key) } else { collapsedListGroups.insert(key) } })
+    }
+    private func authorName(_ name: String) -> String { name.isEmpty ? L("Неизвестный автор") : name }
+    private func bookTitle(_ book: BookItem) -> String {
+        book.metadata.series.isEmpty || book.metadata.seriesIndex.isEmpty ? book.metadata.title : "\(book.metadata.seriesIndex). \(book.metadata.title)"
+    }
+}
+
+struct CoverView: View {
+    let data: Data?
+    let title: String
+    let author: String
+    var compact = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            Group {
+                if let data, let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().scaledToFit().frame(width: geometry.size.width, height: geometry.size.height)
+                } else {
+                    ZStack(alignment: .leading) {
+                        LinearGradient(colors: [Color(red: 0.78, green: 0.31, blue: 0.08), Color(red: 0.38, green: 0.13, blue: 0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Rectangle().fill(.white.opacity(0.08)).frame(width: 5).padding(.leading, 5)
+                        if !compact {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Image(systemName: "book.closed").font(.title3).foregroundStyle(.white.opacity(0.55))
+                                Spacer(minLength: 0)
+                                Text(title).font(.system(.title3, design: .serif, weight: .semibold)).lineLimit(5).foregroundStyle(.white)
+                                Text(author).font(.caption).lineLimit(2).foregroundStyle(.white.opacity(0.65))
+                            }.padding(18)
+                        }
+                    }
+                }
+            }
+            .clipShape(.rect(cornerRadius: compact ? 3 : 6))
+            .shadow(color: .black.opacity(0.14), radius: compact ? 2 : 7, x: 0, y: 4)
+        }
+        .accessibilityLabel(LFormat("Обложка: %@", title))
+    }
+}
+
+private struct BookTile: View {
+    let book: BookItem
+    let isSelected: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "").aspectRatio(0.68, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(book.metadata.title).font(.system(.body, weight: .medium)).lineLimit(2)
+                Text(book.metadata.authors.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !book.metadata.series.isEmpty {
+                    Text(book.metadata.series).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }.frame(height: 62, alignment: .top)
+        }
+        .padding(10)
+        .background(isSelected ? Color.orange.opacity(0.12) : Color.clear, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isSelected ? Color.orange.opacity(0.55) : .clear, lineWidth: 1.5) }
+        .contentShape(.rect)
+    }
+}
+
+private struct BookInspector: View {
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.colorScheme) private var colorScheme
+    let book: BookItem
+    let openBook: (String) -> Void
+    let filterByAuthor: (String) -> Void
+    private var creditedAuthors: [String] {
+        var seen = Set<String>()
+        return book.metadata.authors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+    private var coverAspect: CGFloat {
+        guard let data = book.coverData, let image = NSImage(data: data), image.size.height > 0 else { return 0.68 }
+        return max(0.2, min(3, image.size.width / image.size.height))
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "")
+                    .aspectRatio(coverAspect, contentMode: .fit).frame(maxWidth: .infinity).padding(.top, 10)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(book.metadata.title).font(.title2.weight(.semibold)).textSelection(.enabled)
+                    if creditedAuthors.isEmpty {
+                        Text(L("Неизвестный автор")).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(creditedAuthors, id: \.self) { author in
+                            Button { filterByAuthor(author) } label: {
+                                Text(author).underline().multilineTextAlignment(.leading)
+                            }
+                            .buttonStyle(.link)
+                            .foregroundStyle(colorScheme == .dark ? Color.orange : Color(red: 0.70, green: 0.25, blue: 0.02))
+                            .help(LFormat("Показать книги автора: %@", author))
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { bookActions }
+                        .fixedSize(horizontal: true, vertical: false)
+                    VStack(spacing: 10) { bookActions }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                    info("Цикл", book.metadata.series)
+                    info("Книга в цикле", book.metadata.seriesIndex)
+                    info("Год", book.metadata.publicationYear)
+                    info("Язык", book.metadata.language)
+                    info("Издатель", book.metadata.publisher)
+                    info("Жанры", book.metadata.subjects.joined(separator: ", "))
+                    info("Размер", ByteCountFormatter.string(fromByteCount: book.fileSize, countStyle: .file))
+                }.font(.caption)
+                if !book.metadata.description.isEmpty {
+                    Divider()
+                    Text(book.metadata.description).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Divider()
+                Text(book.id.lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                HStack {
+                    Button(L("Показать в Finder")) { store.reveal(book) }.buttonStyle(.link)
+                    Spacer()
+                    Button(role: .destructive) { store.requestRemoval(book) } label: { Image(systemName: "trash") }
+                        .help(L("Удалить книгу…")).accessibilityLabel(L("Удалить книгу…"))
+                }
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    @ViewBuilder private var bookActions: some View {
+        Button { openBook("reader") } label: {
+            Label(L("Читать"), systemImage: "book")
+                .fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
+        }.buttonStyle(.borderedProminent)
+        Button { openBook("metadata") } label: {
+            Label(L("Редактировать"), systemImage: "square.and.pencil")
+                .fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
+        }
+    }
+    @ViewBuilder private func info(_ label: String, _ value: String) -> some View {
+        if !value.isEmpty {
+            GridRow(alignment: .top) {
+                Text(L(label)).foregroundStyle(.secondary)
+                Text(value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}

@@ -1,0 +1,437 @@
+import Foundation
+
+/// Source strings are Russian; catalog values are English, German, French and Spanish.
+/// User metadata and book contents are never translated.
+enum FolioLocalization {
+    static let supported = ["ru", "en", "de", "fr", "es"]
+    static func resolvedLanguage(selection: String, preferred: [String] = Locale.preferredLanguages) -> String {
+        if supported.contains(selection) { return selection }
+        guard selection == "auto" else { return "en" }
+        for identifier in preferred {
+            let language = identifier.replacingOccurrences(of: "_", with: "-").split(separator: "-").first.map(String.init) ?? ""
+            if supported.contains(language) { return language }
+        }
+        return "en"
+    }
+    static var currentLanguage: String { resolvedLanguage(selection: UserDefaults.standard.string(forKey: "folio.language") ?? "auto") }
+    static func string(_ source: String, language: String) -> String {
+        guard language != "ru", let index = ["en", "de", "fr", "es"].firstIndex(of: language) else { return source }
+        return translated(source, index: index, depth: 0)
+    }
+
+    private static func translated(_ source: String, index: Int, depth: Int) -> String {
+        if let values = catalog[source], index < values.count { return values[index] }
+        // Errors originate in independent EPUB/network modules. Translate their
+        // known message templates while preserving filenames and server details.
+        for (template, expression) in errorPatterns {
+            guard let match = expression.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)),
+                  let translations = catalog[template] else { continue }
+            let segments = translations[index].components(separatedBy: "%@")
+            guard segments.count == match.numberOfRanges else { return source }
+            var result = segments[0]
+            for group in 1..<match.numberOfRanges {
+                guard let range = Range(match.range(at: group), in: source) else { return source }
+                let capture = String(source[range])
+                result += (depth < 4 ? translated(capture, index: index, depth: depth + 1) : capture) + segments[group]
+            }
+            return result
+        }
+        return source
+    }
+
+    private static let errorPatterns: [(String, NSRegularExpression)] = [
+        "Не поддерживается кодировка ресурса %@. Используйте UTF-8 или UTF-16.",
+        "Не удалось прочитать CSS для обновления ссылок: %@",
+        "Не удалось безопасно обновить ссылки в %@: %@",
+        "Отсутствует ресурс: %@", "Ошибка XML: %@", "Некорректный XML: %@",
+        "Сайт вернул ошибку HTTP %@. Попробуйте другой источник или повторите позже.",
+        "%@ не предоставил результаты. Откройте сайт в браузере и вставьте прямую ссылку на страницу книги."
+    ].compactMap { template in
+        let pattern = "^" + template.components(separatedBy: "%@").map(NSRegularExpression.escapedPattern(for:)).joined(separator: "(.*?)") + "$"
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return nil }
+        return (template, expression)
+    }
+
+    static let catalog: [String: [String]] = {
+        var result: [String: [String]] = [:]
+        for line in translations.split(separator: "\n") {
+            let cells = line.split(separator: "|", omittingEmptySubsequences: false).map { String($0).replacingOccurrences(of: "\\n", with: "\n") }
+            guard cells.count == 5 else { continue }
+            result[cells[0]] = Array(cells.dropFirst())
+        }
+        return result
+    }()
+
+    private static let translations = #"""
+Режим чтения|Reading layout|Lesemodus|Mode de lecture|Modo de lectura
+По главам|Chapter by chapter|Kapitelweise|Chapitre par chapitre|Por capítulos
+Сплошное полотно|Continuous scroll|Fortlaufendes Scrollen|Défilement continu|Desplazamiento continuo
+Вся книга прокручивается непрерывно, без переключения между главами.|Scroll through the entire book without switching between chapters.|Scrollen Sie durch das gesamte Buch, ohne zwischen Kapiteln wechseln zu müssen.|Faites défiler tout le livre sans devoir changer de chapitre.|Desplácese por todo el libro sin cambiar de capítulo.
+Не удалось открыть режим чтения.|Could not open the reader.|Der Lesemodus konnte nicht geöffnet werden.|Impossible d’ouvrir le mode de lecture.|No se pudo abrir el modo de lectura.
+Показать книги автора: %@|Show books by: %@|Bücher von %@ anzeigen|Afficher les livres de %@|Mostrar libros de %@
+Удалить ресурс…|Delete resource…|Ressource löschen…|Supprimer la ressource…|Eliminar recurso…
+Удалить ресурс из книги?|Delete this resource from the book?|Diese Ressource aus dem Buch löschen?|Supprimer cette ressource du livre ?|¿Eliminar este recurso del libro?
+Файл будет удалён из EPUB. Оглавление, порядок чтения и внутренние ссылки будут обновлены. Связанные изображения сохранятся.|The file will be removed from the EPUB. The table of contents, reading order and internal links will be updated. Related images will be kept.|Die Datei wird aus dem EPUB entfernt. Inhaltsverzeichnis, Lesereihenfolge und interne Links werden aktualisiert. Verknüpfte Bilder bleiben erhalten.|Le fichier sera supprimé de l’EPUB. La table des matières, l’ordre de lecture et les liens internes seront mis à jour. Les images associées seront conservées.|El archivo se eliminará del EPUB. Se actualizarán el índice, el orden de lectura y los enlaces internos. Se conservarán las imágenes relacionadas.
+Изменяемые файлы|Affected files|Betroffene Dateien|Fichiers concernés|Archivos afectados
+Изменения вступят в силу после сохранения EPUB.|Changes take effect when the EPUB is saved.|Änderungen werden beim Sichern des EPUB wirksam.|Les modifications prendront effet lors de l’enregistrement de l’EPUB.|Los cambios se aplicarán al guardar el EPUB.
+Удалить|Delete|Löschen|Supprimer|Eliminar
+Этот ресурс нельзя удалить из EPUB.|This resource cannot be deleted from the EPUB.|Diese Ressource kann nicht aus dem EPUB gelöscht werden.|Cette ressource ne peut pas être supprimée de l’EPUB.|Este recurso no se puede eliminar del EPUB.
+EPUB содержит цифровую подпись. Удаление ресурсов сделает её недействительной.|This EPUB has a digital signature. Deleting resources would invalidate it.|Dieses EPUB enthält eine digitale Signatur. Das Löschen von Ressourcen würde sie ungültig machen.|Cet EPUB contient une signature numérique. La suppression de ressources l’invaliderait.|Este EPUB contiene una firma digital. Eliminar recursos la invalidaría.
+Нельзя удалить действующее оглавление EPUB.|The EPUB table of contents currently in use cannot be deleted.|Das verwendete EPUB-Inhaltsverzeichnis kann nicht gelöscht werden.|La table des matières utilisée par l’EPUB ne peut pas être supprimée.|No se puede eliminar el índice que utiliza el EPUB.
+Нельзя удалить последнюю главу из порядка чтения EPUB.|The last chapter in the EPUB reading order cannot be deleted.|Das letzte Kapitel der EPUB-Lesereihenfolge kann nicht gelöscht werden.|Le dernier chapitre de l’ordre de lecture de l’EPUB ne peut pas être supprimé.|No se puede eliminar el último capítulo del orden de lectura del EPUB.
+Ресурс используется как обязательный резервный вариант другого файла. Сначала измените зависимый ресурс.|This resource is a required fallback for another file. Update the dependent resource first.|Diese Ressource ist ein erforderlicher Ersatz für eine andere Datei. Ändern Sie zuerst die abhängige Ressource.|Cette ressource est une solution de repli obligatoire pour un autre fichier. Modifiez d’abord la ressource qui en dépend.|Este recurso es una alternativa obligatoria para otro archivo. Modifique primero el recurso que depende de él.
+Книга содержит исполняемые сценарии. Безопасное удаление ресурсов с динамическими ссылками недоступно.|This book contains executable scripts. Resources with dynamic references cannot be safely deleted.|Dieses Buch enthält ausführbare Skripte. Ressourcen mit dynamischen Verweisen können nicht sicher gelöscht werden.|Ce livre contient des scripts exécutables. Les ressources avec des références dynamiques ne peuvent pas être supprimées en toute sécurité.|Este libro contiene scripts ejecutables. No se pueden eliminar de forma segura los recursos con referencias dinámicas.
+Книга содержит неподдерживаемые динамические ссылки. Безопасное удаление ресурса недоступно.|This book contains unsupported dynamic references. The resource cannot be safely deleted.|Dieses Buch enthält nicht unterstützte dynamische Verweise. Die Ressource kann nicht sicher gelöscht werden.|Ce livre contient des références dynamiques non prises en charge. La ressource ne peut pas être supprimée en toute sécurité.|Este libro contiene referencias dinámicas no admitidas. El recurso no se puede eliminar de forma segura.
+Удаляемый файл задаёт базовый адрес ссылок. Сначала измените base в зависимом документе.|The file to delete defines a base URL for references. Update base in the dependent document first.|Die zu löschende Datei definiert eine Basis-URL für Verweise. Ändern Sie zuerst base im abhängigen Dokument.|Le fichier à supprimer définit une URL de base pour les références. Modifiez d’abord base dans le document qui en dépend.|El archivo que se va a eliminar define una URL base para las referencias. Modifique primero base en el documento que depende de él.
+Вложенное оглавление использует xml:base. Сначала измените его ссылки перед удалением страницы.|The nested table of contents uses xml:base. Update its references before deleting the page.|Das verschachtelte Inhaltsverzeichnis verwendet xml:base. Ändern Sie seine Verweise, bevor Sie die Seite löschen.|La table des matières imbriquée utilise xml:base. Modifiez ses références avant de supprimer la page.|El índice anidado utiliza xml:base. Modifique sus referencias antes de eliminar la página.
+Удаление оставит оглавление без ссылок. Сначала добавьте в него оставшиеся главы.|Deleting this resource would leave the table of contents without links. Add the remaining chapters to it first.|Durch das Löschen hätte das Inhaltsverzeichnis keine Links mehr. Fügen Sie zuerst die verbleibenden Kapitel hinzu.|La suppression laisserait la table des matières sans liens. Ajoutez-y d’abord les chapitres restants.|La eliminación dejaría el índice sin enlaces. Añada primero los capítulos restantes.
+Интерфейс|Interface|Oberfläche|Interface|Interfaz
+Язык приложения|App language|App-Sprache|Langue de l’app|Idioma de la app
+Автоматически|Automatic|Automatisch|Automatique|Automático
+Оформление|Appearance|Erscheinungsbild|Apparence|Apariencia
+Как в системе|System|System|Système|Sistema
+Светлое|Light|Hell|Clair|Claro
+Тёмное|Dark|Dunkel|Sombre|Oscuro
+Светлая|Light|Hell|Clair|Claro
+Тёмная|Dark|Dunkel|Sombre|Oscuro
+Редактор кода|Code editor|Code-Editor|Éditeur de code|Editor de código
+Тема подсветки|Syntax theme|Syntaxfarbschema|Thème de coloration|Tema de sintaxis
+Как в приложении|Match app appearance|App-Erscheinungsbild|Comme l’app|Como la app
+Источники метаданных|Metadata sources|Metadatenquellen|Sources des métadonnées|Fuentes de metadatos
+Ключ Google Books API|Google Books API key|Google-Books-API-Schlüssel|Clé API Google Books|Clave API de Google Books
+Для Open Library и открытых страниц ЛитРес ключ не нужен.|Open Library and public Litres pages do not require a key.|Open Library und öffentliche Litres-Seiten benötigen keinen Schlüssel.|Open Library et les pages publiques de Litres ne nécessitent pas de clé.|Open Library y las páginas públicas de Litres no requieren clave.
+Настройки|Settings|Einstellungen|Réglages|Ajustes
+Библиотека|Library|Bibliothek|Bibliothèque|Biblioteca
+Все книги|All books|Alle Bücher|Tous les livres|Todos los libros
+Авторы|Authors|Autoren|Auteurs|Autores
+Циклы произведений|Book series|Buchreihen|Cycles littéraires|Series literarias
+Без цикла|Standalone|Ohne Reihe|Hors cycle|Sin serie
+Неизвестный автор|Unknown author|Unbekannter Autor|Auteur inconnu|Autor desconocido
+Книга %@|Book %@|Buch %@|Livre %@|Libro %@
+Книг: %d|Books: %d|Bücher: %d|Livres : %d|Libros: %d
+ · Не прочитано: %d| · Unreadable: %d| · Nicht lesbar: %d| · Illisibles : %d| · No leídos: %d
+Читать|Read|Lesen|Lire|Leer
+Читать книгу|Read book|Buch lesen|Lire le livre|Leer libro
+Открыть для чтения|Open reader|Zum Lesen öffnen|Ouvrir le lecteur|Abrir lector
+Редактировать|Edit|Bearbeiten|Modifier|Editar
+Редактировать книгу|Edit book|Buch bearbeiten|Modifier le livre|Editar libro
+Удалить книгу…|Remove book…|Buch entfernen…|Retirer le livre…|Eliminar libro…
+Удалить книгу|Remove book|Buch entfernen|Retirer le livre|Eliminar libro
+Убрать из библиотеки|Remove from library|Aus Bibliothek entfernen|Retirer de la bibliothèque|Quitar de la biblioteca
+Удалить из библиотеки|Remove from library|Aus Bibliothek entfernen|Retirer de la bibliothèque|Quitar de la biblioteca
+Переместить EPUB в Корзину|Move EPUB to Trash|EPUB in den Papierkorb|Placer l’EPUB dans la corbeille|Mover EPUB a la papelera
+Переместить в Корзину|Move to Trash|In den Papierkorb|Placer dans la corbeille|Mover a la papelera
+Удалить файл EPUB|Delete EPUB file|EPUB-Datei löschen|Supprimer le fichier EPUB|Eliminar archivo EPUB
+Восстановить скрытые книги|Restore hidden books|Ausgeblendete Bücher wiederherstellen|Rétablir les livres masqués|Restaurar libros ocultos
+Скрытые книги восстановлены|Hidden books restored|Ausgeblendete Bücher wiederhergestellt|Livres masqués rétablis|Libros ocultos restaurados
+Сохранить|Save|Sichern|Enregistrer|Guardar
+Сохранить EPUB|Save EPUB|EPUB sichern|Enregistrer l’EPUB|Guardar EPUB
+Сохранено|Saved|Gesichert|Enregistré|Guardado
+Есть изменения|Unsaved changes|Ungesicherte Änderungen|Modifications non enregistrées|Cambios sin guardar
+Не сохранять|Don’t save|Nicht sichern|Ne pas enregistrer|No guardar
+Сохранить изменения в книге?|Save changes to this book?|Änderungen am Buch sichern?|Enregistrer les modifications du livre ?|¿Guardar los cambios del libro?
+Сохранено: %@|Saved: %@|Gesichert: %@|Enregistré : %@|Guardado: %@
+Отмена|Cancel|Abbrechen|Annuler|Cancelar
+Закрыть|Close|Schließen|Fermer|Cerrar
+Готово|Done|Fertig|Terminé|Listo
+Понятно|OK|OK|OK|Aceptar
+Выбрать|Choose|Auswählen|Choisir|Elegir
+Выбрать папку|Choose folder|Ordner auswählen|Choisir un dossier|Elegir carpeta
+Папка библиотеки|Library folder|Bibliotheksordner|Dossier de la bibliothèque|Carpeta de la biblioteca
+Выберите папку с книгами|Choose a book folder|Bücherordner auswählen|Choisissez un dossier de livres|Elija una carpeta de libros
+Выбрать папку библиотеки…|Choose library folder…|Bibliotheksordner auswählen…|Choisir le dossier de la bibliothèque…|Elegir carpeta de biblioteca…
+Все EPUB будут храниться прямо в этой папке. Вложенные папки не используются.|All EPUB files are stored directly in this folder. Subfolders are not used.|Alle EPUB-Dateien liegen direkt in diesem Ordner. Unterordner werden nicht verwendet.|Tous les EPUB sont stockés directement dans ce dossier. Les sous-dossiers ne sont pas utilisés.|Todos los EPUB se guardan directamente en esta carpeta. No se usan subcarpetas.
+Чтение EPUB…|Reading EPUB files…|EPUB-Dateien werden gelesen…|Lecture des fichiers EPUB…|Leyendo archivos EPUB…
+Добавить EPUB|Add EPUB|EPUB hinzufügen|Ajouter un EPUB|Añadir EPUB
+Добавить EPUB…|Add EPUB…|EPUB hinzufügen…|Ajouter un EPUB…|Añadir EPUB…
+Добавить EPUB в библиотеку (⌘O)|Add EPUB to library (⌘O)|EPUB zur Bibliothek hinzufügen (⌘O)|Ajouter un EPUB à la bibliothèque (⌘O)|Añadir EPUB a la biblioteca (⌘O)
+Добавление книг…|Adding books…|Bücher werden hinzugefügt…|Ajout des livres…|Añadiendo libros…
+Книги будут скопированы в папку библиотеки и получат имена по метаданным.|Books will be copied to the library folder and named from their metadata.|Bücher werden in den Bibliotheksordner kopiert und anhand ihrer Metadaten benannt.|Les livres seront copiés dans la bibliothèque et nommés selon leurs métadonnées.|Los libros se copiarán a la biblioteca y se nombrarán según sus metadatos.
+Обновить|Refresh|Aktualisieren|Actualiser|Actualizar
+Обновить библиотеку|Refresh library|Bibliothek aktualisieren|Actualiser la bibliothèque|Actualizar biblioteca
+Упорядочить имена файлов…|Normalize filenames…|Dateinamen vereinheitlichen…|Harmoniser les noms de fichiers…|Normalizar nombres de archivo…
+Переименовать|Rename|Umbenennen|Renommer|Renombrar
+Переименовать…|Rename…|Umbenennen…|Renommer…|Renombrar…
+Переименовать книг: %d?|Rename %d books?|%d Bücher umbenennen?|Renommer %d livres ?|¿Renombrar %d libros?
+Имена книг уже соответствуют шаблону|Filenames already follow the naming pattern|Dateinamen entsprechen bereits dem Muster|Les noms respectent déjà le modèle|Los nombres ya siguen el patrón
+Есть совпадающие имена книг. Уточните метаданные этих книг перед переименованием.|Some books have the same filename. Adjust their metadata before renaming.|Einige Bücher haben denselben Dateinamen. Passen Sie ihre Metadaten vor dem Umbenennen an.|Certains livres portent le même nom de fichier. Corrigez leurs métadonnées avant de renommer.|Algunos libros tienen el mismo nombre de archivo. Ajuste sus metadatos antes de renombrar.
+Открыть папку резервных копий|Open backup folder|Sicherungsordner öffnen|Ouvrir le dossier des sauvegardes|Abrir carpeta de copias de seguridad
+Место для ваших книг|A place for your books|Ein Platz für Ihre Bücher|Une place pour vos livres|Un lugar para sus libros
+Выберите папку с EPUB или добавьте книги.\nВсе книги хранятся в одном каталоге.|Choose an EPUB folder or add books.\nAll books stay in one folder.|Wählen Sie einen EPUB-Ordner oder fügen Sie Bücher hinzu.\nAlle Bücher bleiben in einem Ordner.|Choisissez un dossier EPUB ou ajoutez des livres.\nTous les livres restent dans un seul dossier.|Elija una carpeta EPUB o añada libros.\nTodos los libros permanecen en una sola carpeta.
+Название, автор или цикл|Title, author or series|Titel, Autor oder Reihe|Titre, auteur ou cycle|Título, autor o serie
+Вид|View|Ansicht|Présentation|Vista
+Сведения о книге|Book information|Buchinformationen|Informations du livre|Información del libro
+Показать сведения о книге|Show book information|Buchinformationen anzeigen|Afficher les informations du livre|Mostrar información del libro
+Выберите книгу|Select a book|Buch auswählen|Sélectionnez un livre|Seleccione un libro
+Здесь появятся обложка и сведения.|The cover and book details appear here.|Hier erscheinen Cover und Buchinformationen.|La couverture et les informations apparaîtront ici.|Aquí aparecerán la portada y la información.
+Показать в Finder|Show in Finder|Im Finder zeigen|Afficher dans le Finder|Mostrar en Finder
+Обложка: %@|Cover: %@|Cover: %@|Couverture : %@|Portada: %@
+Размер|Size|Größe|Taille|Tamaño
+Сведения|Details|Informationen|Informations|Información
+Содержимое|Contents|Inhalt|Contenu|Contenido
+Чтение|Reader|Lesen|Lecture|Lectura
+Проверка|Validation|Prüfung|Validation|Validación
+Книга|Book|Buch|Livre|Libro
+Название|Title|Titel|Titre|Título
+Год|Year|Jahr|Année|Año
+Язык|Language|Sprache|Langue|Idioma
+Издатель|Publisher|Verlag|Éditeur|Editorial
+Идентификатор / ISBN|Identifier / ISBN|Kennung / ISBN|Identifiant / ISBN|Identificador / ISBN
+Цикл произведений|Book series|Buchreihe|Cycle littéraire|Serie literaria
+Цикл|Series|Reihe|Cycle|Serie
+Книга в цикле|Series number|Band der Reihe|Tome du cycle|Número en la serie
+Номер в цикле|Series number|Bandnummer|Numéro dans le cycle|Número en la serie
+Разделяйте имена нескольких авторов точкой с запятой.|Separate multiple authors with semicolons.|Trennen Sie mehrere Autoren mit Semikolons.|Séparez les auteurs par des points-virgules.|Separe varios autores con punto y coma.
+Например, «Пространство Откровения». Издательские серии сюда не относятся.|For example, Revelation Space. Publisher collections do not belong here.|Zum Beispiel Revelation Space. Verlagskollektionen gehören nicht hierher.|Par exemple, le cycle des Inhibiteurs. Les collections éditoriales n’entrent pas ici.|Por ejemplo, Espacio revelación. No incluya colecciones editoriales.
+Описание|Description|Beschreibung|Description|Descripción
+Описание книги|Book description|Buchbeschreibung|Description du livre|Descripción del libro
+Темы и жанры|Subjects and genres|Themen und Genres|Thèmes et genres|Temas y géneros
+Жанры|Genres|Genres|Genres|Géneros
+Выбрать жанры|Select genres|Genres auswählen|Choisir les genres|Elegir géneros
+Поиск жанра|Search genres|Genres suchen|Rechercher un genre|Buscar género
+Добавить жанр|Add genre|Genre hinzufügen|Ajouter un genre|Añadir género
+Жанр не найден|No genre found|Kein Genre gefunden|Aucun genre trouvé|No se encontró el género
+Имя файла после сохранения|Filename after saving|Dateiname nach dem Sichern|Nom du fichier après enregistrement|Nombre tras guardar
+С циклом: год_автор_цикл_название. Без цикла: автор_название.|Series: year_author_series_title. Standalone: author_title.|Reihe: Jahr_Autor_Reihe_Titel. Einzelwerk: Autor_Titel.|Cycle : année_auteur_cycle_titre. Hors cycle : auteur_titre.|Serie: año_autor_serie_título. Sin serie: autor_título.
+Обложка|Cover|Cover|Couverture|Portada
+Изменить обложку…|Change cover…|Cover ändern…|Changer la couverture…|Cambiar portada…
+Обложка будет встроена\nв сам файл EPUB.|The cover is embedded\nin the EPUB file.|Das Cover wird in die\nEPUB-Datei eingebettet.|La couverture est intégrée\nau fichier EPUB.|La portada se incrusta\nen el archivo EPUB.
+Выбрать обложку|Choose cover|Cover auswählen|Choisir une couverture|Elegir portada
+Выбрать обложку из файла|Choose cover from file|Cover aus Datei auswählen|Choisir une couverture dans un fichier|Elegir portada desde un archivo
+Файлы книги|Book files|Buchdateien|Fichiers du livre|Archivos del libro
+Выберите файл|Select a file|Datei auswählen|Sélectionnez un fichier|Seleccione un archivo
+Исходный код EPUB|EPUB source code|EPUB-Quellcode|Code source EPUB|Código fuente EPUB
+Исходный код %@|Source code: %@|Quellcode: %@|Code source : %@|Código fuente: %@
+Код|Code|Code|Code|Código
+Предпросмотр|Preview|Vorschau|Aperçu|Vista previa
+Режим редактора|Editor mode|Editormodus|Mode de l’éditeur|Modo del editor
+Обновить предпросмотр|Refresh preview|Vorschau aktualisieren|Actualiser l’aperçu|Actualizar vista previa
+Нажмите кнопку обновления после изменения кода.|Refresh the preview after editing the code.|Aktualisieren Sie die Vorschau nach der Codebearbeitung.|Actualisez l’aperçu après avoir modifié le code.|Actualice la vista previa tras editar el código.
+Предпросмотр без скриптов и сети|Preview without scripts or network|Vorschau ohne Skripte oder Netzwerk|Aperçu sans scripts ni réseau|Vista previa sin scripts ni red
+Не удалось открыть предпросмотр.|Could not open preview.|Vorschau konnte nicht geöffnet werden.|Impossible d’ouvrir l’aperçu.|No se pudo abrir la vista previa.
+Содержимое EPUB|EPUB contents|EPUB-Inhalt|Contenu EPUB|Contenido EPUB
+Выберите XHTML или CSS в списке слева.|Select XHTML or CSS in the list on the left.|Wählen Sie links XHTML oder CSS aus.|Sélectionnez un fichier XHTML ou CSS à gauche.|Seleccione XHTML o CSS en la lista de la izquierda.
+Оптимизация|Formatting|Formatierung|Mise en forme|Formato
+Оптимизировать|Format|Formatieren|Mettre en forme|Formatear
+Оптимизировать файл|Format file|Datei formatieren|Formater le fichier|Formatear archivo
+Оптимизировать книгу|Format book|Buch formatieren|Formater le livre|Formatear libro
+Оптимизировать текущий файл|Format current file|Aktuelle Datei formatieren|Formater le fichier actuel|Formatear archivo actual
+Изменения|Changes|Änderungen|Modifications|Cambios
+Посмотреть изменения|Review changes|Änderungen ansehen|Examiner les modifications|Ver cambios
+Показать изменения|Show changes|Änderungen anzeigen|Afficher les modifications|Mostrar cambios
+До|Before|Vorher|Avant|Antes
+После|After|Nachher|Après|Después
+Исходный код|Original code|Ursprünglicher Code|Code d’origine|Código original
+Результат|Result|Ergebnis|Résultat|Resultado
+Изменён|Modified|Geändert|Modifié|Modificado
+Изменено файлов: %d|Files changed: %d|Geänderte Dateien: %d|Fichiers modifiés : %d|Archivos modificados: %d
+Нет изменений|No changes|Keine Änderungen|Aucune modification|Sin cambios
+Отменить оптимизацию|Undo formatting|Formatierung rückgängig|Annuler la mise en forme|Deshacer formato
+Переименовать файл|Rename file|Datei umbenennen|Renommer le fichier|Renombrar archivo
+Новое имя|New name|Neuer Name|Nouveau nom|Nuevo nombre
+Новое имя файла|New filename|Neuer Dateiname|Nouveau nom de fichier|Nuevo nombre de archivo
+Ссылки внутри EPUB будут обновлены автоматически.|Internal EPUB references will be updated automatically.|Interne EPUB-Verweise werden automatisch aktualisiert.|Les références internes de l’EPUB seront mises à jour automatiquement.|Las referencias internas del EPUB se actualizarán automáticamente.
+Проверка EPUB|EPUB validation|EPUB-Prüfung|Validation EPUB|Validación EPUB
+Структура архива, метаданные и внутренние ресурсы.|Archive structure, metadata and internal resources.|Archivstruktur, Metadaten und interne Ressourcen.|Structure de l’archive, métadonnées et ressources internes.|Estructura del archivo, metadatos y recursos internos.
+Проверить|Validate|Prüfen|Vérifier|Validar
+Проблем не обнаружено|No issues found|Keine Probleme gefunden|Aucun problème détecté|No se encontraron problemas
+Проверка выполняется также перед сохранением.|Validation also runs before saving.|Die Prüfung erfolgt auch vor dem Sichern.|La validation est aussi effectuée avant l’enregistrement.|La validación también se ejecuta antes de guardar.
+Это встроенная проверка целостности, а не сертификация EPUBCheck.|Built-in integrity check; not EPUBCheck certification.|Integrierte Integritätsprüfung; keine EPUBCheck-Zertifizierung.|Contrôle d’intégrité intégré, sans certification EPUBCheck.|Comprobación de integridad integrada; no es certificación EPUBCheck.
+Предыдущая глава|Previous chapter|Vorheriges Kapitel|Chapitre précédent|Capítulo anterior
+Следующая глава|Next chapter|Nächstes Kapitel|Chapitre suivant|Capítulo siguiente
+Оглавление|Table of contents|Inhaltsverzeichnis|Table des matières|Índice
+Глава|Chapter|Kapitel|Chapitre|Capítulo
+Глава %d из %d|Chapter %d of %d|Kapitel %d von %d|Chapitre %d sur %d|Capítulo %d de %d
+Размер шрифта|Font size|Schriftgröße|Taille du texte|Tamaño de letra
+Уменьшить шрифт|Decrease font size|Schrift verkleinern|Réduire le texte|Reducir letra
+Увеличить шрифт|Increase font size|Schrift vergrößern|Agrandir le texte|Aumentar letra
+В книге нет глав для чтения.|This book has no readable chapters.|Dieses Buch enthält keine lesbaren Kapitel.|Ce livre ne contient aucun chapitre lisible.|Este libro no tiene capítulos legibles.
+Найти сведения|Find metadata|Metadaten suchen|Rechercher des informations|Buscar metadatos
+Найти сведения о книге|Find book metadata|Buchmetadaten suchen|Rechercher les informations du livre|Buscar información del libro
+Найти метаданные и обложку|Find metadata and cover|Metadaten und Cover suchen|Rechercher métadonnées et couverture|Buscar metadatos y portada
+Проверьте издание и выберите, какие сведения перенести.|Check the edition before applying its metadata.|Prüfen Sie die Ausgabe vor dem Übernehmen der Metadaten.|Vérifiez l’édition avant d’appliquer ses métadonnées.|Compruebe la edición antes de aplicar sus metadatos.
+Источник|Source|Quelle|Source|Fuente
+Литрес|Litres|Litres|Litres|Litres
+Название, автор, ISBN или ссылка на книгу|Title, author, ISBN or book URL|Titel, Autor, ISBN oder Buch-URL|Titre, auteur, ISBN ou lien du livre|Título, autor, ISBN o enlace del libro
+Найти|Search|Suchen|Rechercher|Buscar
+Ничего не найдено|No results|Keine Ergebnisse|Aucun résultat|Sin resultados
+Уточните издание|Find the right edition|Ausgabe suchen|Recherchez l’édition|Busque la edición
+Попробуйте другого поставщика, ISBN или прямую ссылку на страницу книги.|Try another source, an ISBN or a direct book-page URL.|Versuchen Sie eine andere Quelle, eine ISBN oder einen direkten Buchlink.|Essayez une autre source, un ISBN ou un lien direct vers le livre.|Pruebe otra fuente, un ISBN o un enlace directo al libro.
+Поиск отправляет поставщику только введённый запрос.|Only the search query is sent to the provider.|Nur die Suchanfrage wird an den Anbieter gesendet.|Seule la requête saisie est envoyée au fournisseur.|Solo se envía la consulta al proveedor.
+Открыть в %@|Open in %@|In %@ öffnen|Ouvrir dans %@|Abrir en %@
+Выберите результат|Select a result|Ergebnis auswählen|Sélectionnez un résultat|Seleccione un resultado
+Перед применением можно проверить сведения и обложку.|Review metadata and cover before applying.|Prüfen Sie Metadaten und Cover vor dem Übernehmen.|Vérifiez les informations et la couverture avant de les appliquer.|Revise los metadatos y la portada antes de aplicarlos.
+Загрузить обложку|Download cover|Cover laden|Télécharger la couverture|Descargar portada
+Загрузка…|Loading…|Laden…|Chargement…|Cargando…
+Применить сведения|Apply metadata|Metadaten übernehmen|Appliquer les informations|Aplicar metadatos
+Пустые поля источника не заменяют ваши данные. Проверьте цикл: он должен объединять произведения, а не издания.|Empty source fields keep your existing data. Check that the series groups works, not editions.|Leere Quellenfelder behalten Ihre Daten. Prüfen Sie, ob die Reihe Werke und nicht Ausgaben gruppiert.|Les champs vides conservent vos données. Le cycle doit regrouper des œuvres, pas des éditions.|Los campos vacíos conservan sus datos. La serie debe agrupar obras, no ediciones.
+Не удалось загрузить обложку: %@. Можно отключить загрузку обложки и применить только сведения.|Could not download cover: %@. Disable cover download to apply metadata only.|Cover konnte nicht geladen werden: %@. Deaktivieren Sie den Cover-Download, um nur Metadaten zu übernehmen.|Impossible de télécharger la couverture : %@. Désactivez son téléchargement pour appliquer uniquement les informations.|No se pudo descargar la portada: %@. Desactive su descarga para aplicar solo los metadatos.
+Не удалось выполнить действие|Could not complete the action|Aktion konnte nicht abgeschlossen werden|Impossible de terminer l’action|No se pudo completar la acción
+Не удалось изменить книгу|Could not edit book|Buch konnte nicht bearbeitet werden|Impossible de modifier le livre|No se pudo editar el libro
+Не удалось прочитать некоторые файлы:\n\n|Some files could not be read:\n\n|Einige Dateien konnten nicht gelesen werden:\n\n|Certains fichiers n’ont pas pu être lus :\n\n|No se pudieron leer algunos archivos:\n\n
+Не удалось прочитать некоторые файлы:|Some files could not be read:|Einige Dateien konnten nicht gelesen werden:|Certains fichiers n’ont pas pu être lus :|No se pudieron leer algunos archivos:
+Поддерживаются только файлы EPUB.|Only EPUB files are supported.|Nur EPUB-Dateien werden unterstützt.|Seuls les fichiers EPUB sont pris en charge.|Solo se admiten archivos EPUB.
+Книга с таким именем уже существует: %@|A book with this filename already exists: %@|Ein Buch mit diesem Dateinamen existiert bereits: %@|Un livre porte déjà ce nom de fichier : %@|Ya existe un libro con este nombre: %@
+Укажите название книги.|Enter a book title.|Geben Sie einen Buchtitel ein.|Saisissez le titre du livre.|Introduzca el título del libro.
+Год должен содержать четыре цифры или оставаться пустым.|The year must contain four digits or be empty.|Das Jahr muss vier Ziffern enthalten oder leer sein.|L’année doit comporter quatre chiffres ou rester vide.|El año debe tener cuatro cifras o estar vacío.
+Файл изменён другой программой после открытия. Закройте редактор и откройте книгу заново, чтобы не потерять внешние изменения.|Another app changed this file after it was opened. Close the editor and reopen the book to preserve those changes.|Eine andere App hat die Datei nach dem Öffnen geändert. Schließen Sie den Editor und öffnen Sie das Buch erneut, um diese Änderungen zu erhalten.|Une autre app a modifié le fichier depuis son ouverture. Fermez l’éditeur puis rouvrez le livre pour préserver ces modifications.|Otra app modificó el archivo después de abrirlo. Cierre el editor y vuelva a abrir el libro para conservar esos cambios.
+Имя уже занято: %@. Измените метаданные; другая книга не будет перезаписана.|Filename already exists: %@. Adjust the metadata; the other book will not be overwritten.|Dateiname bereits vorhanden: %@. Passen Sie die Metadaten an; das andere Buch wird nicht überschrieben.|Ce nom existe déjà : %@. Modifiez les métadonnées ; l’autre livre ne sera pas écrasé.|El nombre ya existe: %@. Ajuste los metadatos; no se sobrescribirá el otro libro.
+Файл не является изображением.|The file is not an image.|Die Datei ist kein Bild.|Le fichier n’est pas une image.|El archivo no es una imagen.
+Нужна ссылка HTTPS на общедоступную страницу книги. Локальные адреса не поддерживаются.|Enter an HTTPS link to a public book page. Local addresses are not supported.|Geben Sie einen HTTPS-Link zu einer öffentlichen Buchseite ein. Lokale Adressen werden nicht unterstützt.|Saisissez un lien HTTPS vers une page publique du livre. Les adresses locales ne sont pas prises en charge.|Introduzca un enlace HTTPS a una página pública del libro. No se admiten direcciones locales.
+Введите название, автора или ISBN книги.|Enter a title, author or ISBN.|Geben Sie Titel, Autor oder ISBN ein.|Saisissez un titre, un auteur ou un ISBN.|Introduzca título, autor o ISBN.
+Сайт прислал слишком большой файл.|The website returned a file that is too large.|Die Website hat eine zu große Datei gesendet.|Le site a envoyé un fichier trop volumineux.|El sitio devolvió un archivo demasiado grande.
+Не удалось прочитать ответ сайта.|Could not read the website response.|Die Antwort der Website konnte nicht gelesen werden.|Impossible de lire la réponse du site.|No se pudo leer la respuesta del sitio.
+На странице не найдены метаданные книги. Попробуйте прямую ссылку на книгу или другой источник.|No book metadata found on this page. Try a direct book link or another source.|Auf dieser Seite wurden keine Buchmetadaten gefunden. Versuchen Sie einen direkten Buchlink oder eine andere Quelle.|Aucune métadonnée trouvée. Essayez un lien direct vers le livre ou une autre source.|No se encontraron metadatos del libro. Pruebe un enlace directo u otra fuente.
+Для Google Books требуется собственный API-ключ. Укажите его в настройках. Без ключа доступен Open Library.|Google Books requires your own API key in Settings. Open Library is available without a key.|Google Books benötigt einen eigenen API-Schlüssel in den Einstellungen. Open Library funktioniert ohne Schlüssel.|Google Books nécessite votre clé API dans les réglages. Open Library fonctionne sans clé.|Google Books requiere su clave API en Ajustes. Open Library funciona sin clave.
+Фантастика|Science fiction|Science-Fiction|Science-fiction|Ciencia ficción
+Научная фантастика|Science fiction|Science-Fiction|Science-fiction|Ciencia ficción
+Фэнтези|Fantasy|Fantasy|Fantasy|Fantasía
+Детектив|Mystery|Krimi|Policier|Misterio
+Триллер|Thriller|Thriller|Thriller|Suspense
+Приключения|Adventure|Abenteuer|Aventure|Aventuras
+Романтика|Romance|Liebesroman|Romance|Romance
+Любовный роман|Romance|Liebesroman|Roman d’amour|Novela romántica
+Исторический роман|Historical fiction|Historischer Roman|Roman historique|Novela histórica
+Современная проза|Contemporary fiction|Zeitgenössische Literatur|Littérature contemporaine|Narrativa contemporánea
+Классика|Classics|Klassiker|Classiques|Clásicos
+Ужасы|Horror|Horror|Horreur|Terror
+Мистика|Supernatural|Mystik|Fantastique|Sobrenatural
+Юмор|Humor|Humor|Humour|Humor
+Поэзия|Poetry|Lyrik|Poésie|Poesía
+Драматургия|Drama|Dramatik|Théâtre|Teatro
+Детская литература|Children’s books|Kinderliteratur|Littérature jeunesse|Literatura infantil
+Подростковая литература|Young adult|Jugendliteratur|Romans adolescents|Literatura juvenil
+Биографии и мемуары|Biography and memoir|Biografien und Memoiren|Biographies et mémoires|Biografías y memorias
+История|History|Geschichte|Histoire|Historia
+Философия|Philosophy|Philosophie|Philosophie|Filosofía
+Психология|Psychology|Psychologie|Psychologie|Psicología
+Наука|Science|Wissenschaft|Sciences|Ciencia
+Научно-популярная литература|Popular science|Populärwissenschaft|Vulgarisation scientifique|Divulgación científica
+Бизнес|Business|Wirtschaft|Entreprise|Negocios
+Экономика|Economics|Ökonomie|Économie|Economía
+Политика|Politics|Politik|Politique|Política
+Религия|Religion|Religion|Religion|Religión
+Искусство|Art|Kunst|Art|Arte
+Музыка|Music|Musik|Musique|Música
+Путешествия|Travel|Reisen|Voyages|Viajes
+Здоровье|Health|Gesundheit|Santé|Salud
+Кулинария|Cooking|Kochen|Cuisine|Cocina
+Спорт|Sports|Sport|Sport|Deporte
+Программирование|Programming|Programmierung|Programmation|Programación
+Компьютеры и технологии|Computers and technology|Computer und Technik|Informatique et technologie|Informática y tecnología
+Образование|Education|Bildung|Éducation|Educación
+Справочники|Reference|Nachschlagewerke|Ouvrages de référence|Referencia
+Документальная литература|Nonfiction|Sachliteratur|Documents|No ficción
+Комиксы|Comics|Comics|Bandes dessinées|Cómics
+Эссе|Essays|Essays|Essais|Ensayos
+Обложки|Covers|Cover|Couvertures|Portadas
+Дерево книг|Book tree|Buchbaum|Arborescence des livres|Árbol de libros
+В книге нет глав|No chapters in this book|Dieses Buch enthält keine Kapitel|Ce livre ne contient aucun chapitre|Este libro no tiene capítulos
+Выберите файл в списке слева.|Select a file from the list on the left.|Wählen Sie eine Datei in der Liste links aus.|Sélectionnez un fichier dans la liste de gauche.|Seleccione un archivo en la lista de la izquierda.
+Выбрано: %d|Selected: %d|Ausgewählt: %d|Sélectionnés : %d|Seleccionados: %d
+Выбрать жанры…|Select genres…|Genres auswählen…|Choisir les genres…|Elegir géneros…
+Главы|Chapters|Kapitel|Chapitres|Capítulos
+Добавить «%@»|Add “%@”|„%@“ hinzufügen|Ajouter « %@ »|Añadir «%@»
+Добавленные строки|Added lines|Hinzugefügte Zeilen|Lignes ajoutées|Líneas añadidas
+Замечаний: %d|Issues: %d|Hinweise: %d|Remarques : %d|Observaciones: %d
+Изменений нет|No changes|Keine Änderungen|Aucune modification|Sin cambios
+Изменения после оптимизации|Formatting changes|Formatierungsänderungen|Modifications de mise en forme|Cambios de formato
+Изменения сохраняются в EPUB по команде «Сохранить».|Changes are written to the EPUB when you choose Save.|Änderungen werden mit „Sichern“ in die EPUB-Datei geschrieben.|Les modifications sont écrites dans l’EPUB avec « Enregistrer ».|Los cambios se escriben en el EPUB al pulsar Guardar.
+Изменения…|Changes…|Änderungen…|Modifications…|Cambios…
+Книга убрана из библиотеки. Файл сохранён на диске.|Book removed from the library. The file remains on disk.|Buch aus der Bibliothek entfernt. Die Datei bleibt auf dem Datenträger.|Livre retiré de la bibliothèque. Le fichier reste sur le disque.|Libro quitado de la biblioteca. El archivo permanece en el disco.
+Обложка будет встроена в сам файл EPUB.|The cover will be embedded in the EPUB file.|Das Cover wird in die EPUB-Datei eingebettet.|La couverture sera intégrée au fichier EPUB.|La portada se incrustará en el archivo EPUB.
+Оптимизация отменена.|Formatting undone.|Formatierung rückgängig gemacht.|Mise en forme annulée.|Formato deshecho.
+Переименовать файл книги|Rename book resource|Buchressource umbenennen|Renommer une ressource du livre|Renombrar recurso del libro
+Показать список глав|Show chapter list|Kapitelliste anzeigen|Afficher la liste des chapitres|Mostrar lista de capítulos
+После оптимизации файл был отредактирован. Отмена оптимизации могла бы удалить эти правки.|The file was edited after formatting. Undoing formatting would remove those edits.|Die Datei wurde nach der Formatierung bearbeitet. Das Rückgängigmachen würde diese Änderungen entfernen.|Le fichier a été modifié après la mise en forme. L’annuler supprimerait ces modifications.|El archivo se editó tras formatearlo. Deshacer el formato eliminaría esas ediciones.
+Проверьте порядок чтения EPUB.|Check the EPUB reading order.|Prüfen Sie die EPUB-Lesereihenfolge.|Vérifiez l’ordre de lecture de l’EPUB.|Compruebe el orden de lectura del EPUB.
+Раздел книги|Book section|Buchbereich|Section du livre|Sección del libro
+Сначала сохраните или отмените изменения этой книги в открытой вкладке.|First save or discard this book’s edits in the open tab.|Sichern oder verwerfen Sie zuerst die Änderungen dieses Buchs im geöffneten Tab.|Enregistrez ou annulez d’abord les modifications du livre dans l’onglet ouvert.|Guarde o descarte primero los cambios del libro en la pestaña abierta.
+Сохранить изменения внутри EPUB (⌘S)|Save changes inside EPUB (⌘S)|Änderungen in EPUB sichern (⌘S)|Enregistrer dans l’EPUB (⌘S)|Guardar cambios dentro del EPUB (⌘S)
+Ссылки внутри EPUB будут обновлены. Сохраните расширение файла.|References inside the EPUB will be updated. Keep the file extension.|Verweise in der EPUB-Datei werden aktualisiert. Behalten Sie die Dateierweiterung bei.|Les références de l’EPUB seront mises à jour. Conservez l’extension du fichier.|Las referencias del EPUB se actualizarán. Conserve la extensión del archivo.
+Строк: %d|Lines: %d|Zeilen: %d|Lignes : %d|Líneas: %d
+Убрать из библиотеки — файл останется на диске. Переместить в Корзину — удалить EPUB из папки книг.|Remove from library keeps the file on disk. Move to Trash removes the EPUB from the book folder.|Aus der Bibliothek entfernen behält die Datei. In den Papierkorb entfernt die EPUB-Datei aus dem Bücherordner.|Retirer de la bibliothèque conserve le fichier. Placer dans la corbeille retire l’EPUB du dossier de livres.|Quitar de la biblioteca conserva el archivo. Mover a la papelera retira el EPUB de la carpeta de libros.
+Удалить жанр %@|Remove genre %@|Genre %@ entfernen|Retirer le genre %@|Quitar género %@
+Удалить книгу?|Remove this book?|Dieses Buch entfernen?|Retirer ce livre ?|¿Eliminar este libro?
+Удалённые строки|Removed lines|Entfernte Zeilen|Lignes supprimées|Líneas eliminadas
+Укажите имя файла без пути и разделителей папок.|Enter a filename without a path or folder separators.|Geben Sie einen Dateinamen ohne Pfad oder Ordnertrennzeichen ein.|Saisissez un nom de fichier sans chemin ni séparateurs de dossiers.|Introduzca un nombre sin ruta ni separadores de carpetas.
+Файл изменён|File modified|Datei geändert|Fichier modifié|Archivo modificado
+Файлы уже отформатированы.|Files are already formatted.|Die Dateien sind bereits formatiert.|Les fichiers sont déjà mis en forme.|Los archivos ya tienen formato.
+Форматирование уже соответствует выбранным правилам.|Formatting already follows the selected rules.|Die Formatierung entspricht bereits den gewählten Regeln.|La mise en forme respecte déjà les règles choisies.|El formato ya sigue las reglas seleccionadas.
+Этот ресурс сохраняется в EPUB без изменений.|This resource is preserved unchanged in the EPUB.|Diese Ressource bleibt unverändert in der EPUB-Datei.|Cette ressource est conservée sans modification dans l’EPUB.|Este recurso se conserva sin cambios en el EPUB.
+Космическая фантастика|Space fiction|Weltraum-Science-Fiction|Fiction spatiale|Ficción espacial
+Киберпанк|Cyberpunk|Cyberpunk|Cyberpunk|Ciberpunk
+Антиутопия|Dystopia|Dystopie|Dystopie|Distopía
+Постапокалипсис|Post-apocalyptic|Postapokalypse|Post-apocalyptique|Posapocalíptico
+Альтернативная история|Alternate history|Alternativgeschichte|Uchronie|Historia alternativa
+Эпическое фэнтези|Epic fantasy|Epische Fantasy|Fantasy épique|Fantasía épica
+Городское фэнтези|Urban fantasy|Urban Fantasy|Fantasy urbaine|Fantasía urbana
+Исторический детектив|Historical mystery|Historischer Krimi|Policier historique|Misterio histórico
+Историческая проза|Historical fiction|Historische Literatur|Fiction historique|Narrativa histórica
+Классическая литература|Classic literature|Klassische Literatur|Littérature classique|Literatura clásica
+Русская классика|Russian classics|Russische Klassiker|Classiques russes|Clásicos rusos
+Зарубежная классика|International classics|Internationale Klassiker|Classiques étrangers|Clásicos internacionales
+Роман|Novel|Roman|Roman|Novela
+Рассказы|Short stories|Erzählungen|Nouvelles|Relatos
+Публицистика|Current affairs|Publizistik|Essais et actualité|Ensayo y actualidad
+Социология|Sociology|Soziologie|Sociologie|Sociología
+Естественные науки|Natural sciences|Naturwissenschaften|Sciences naturelles|Ciencias naturales
+Математика|Mathematics|Mathematik|Mathématiques|Matemáticas
+Физика|Physics|Physik|Physique|Física
+Техника|Technology|Technik|Technique|Tecnología
+Не указано название книги.|The book title is missing.|Der Buchtitel fehlt.|Le titre du livre est absent.|Falta el título del libro.
+Не указан автор.|The author is missing.|Der Autor fehlt.|L’auteur est absent.|Falta el autor.
+Не указан язык книги.|The book language is missing.|Die Buchsprache fehlt.|La langue du livre est absente.|Falta el idioma del libro.
+Обложка отсутствует.|The cover is missing.|Das Cover fehlt.|La couverture est absente.|Falta la portada.
+Список чтения EPUB пуст.|The EPUB reading order is empty.|Die EPUB-Lesereihenfolge ist leer.|L’ordre de lecture de l’EPUB est vide.|El orden de lectura del EPUB está vacío.
+Номер в цикле должен быть числом, например 1 или 1.5.|The series number must be numeric, such as 1 or 1.5.|Die Bandnummer muss eine Zahl sein, etwa 1 oder 1.5.|Le numéro dans le cycle doit être numérique, par exemple 1 ou 1.5.|El número de la serie debe ser numérico, como 1 o 1.5.
+Укажите год четырьмя цифрами или оставьте поле пустым.|Enter a four-digit year or leave it empty.|Geben Sie ein vierstelliges Jahr ein oder lassen Sie es leer.|Saisissez une année à quatre chiffres ou laissez le champ vide.|Introduzca un año de cuatro cifras o déjelo vacío.
+EPUB слишком велик: предел — 250 МБ.|EPUB is too large: the limit is 250 MB.|EPUB ist zu groß: maximal 250 MB.|L’EPUB est trop volumineux : limite de 250 Mo.|El EPUB es demasiado grande: límite de 250 MB.
+Файл не является EPUB: отсутствует корректный mimetype.|This is not an EPUB: a valid mimetype is missing.|Keine EPUB-Datei: gültiger mimetype fehlt.|Ce fichier n’est pas un EPUB : mimetype valide absent.|No es un EPUB: falta un mimetype válido.
+В EPUB отсутствует META-INF/container.xml.|META-INF/container.xml is missing from the EPUB.|META-INF/container.xml fehlt in der EPUB-Datei.|META-INF/container.xml est absent de l’EPUB.|Falta META-INF/container.xml en el EPUB.
+Не удалось найти основной OPF-документ EPUB.|Could not locate the main EPUB package document.|Das EPUB-Paketdokument konnte nicht gefunden werden.|Impossible de trouver le document OPF principal.|No se encontró el documento OPF principal.
+В EPUB повреждена структура OPF.|The EPUB package structure is damaged.|Die EPUB-Paketstruktur ist beschädigt.|La structure OPF de l’EPUB est endommagée.|La estructura OPF del EPUB está dañada.
+EPUB защищён DRM. Редактирование зашифрованных книг не поддерживается.|This EPUB is DRM-protected. Encrypted books cannot be edited.|Diese EPUB-Datei ist DRM-geschützt. Verschlüsselte Bücher können nicht bearbeitet werden.|Cet EPUB est protégé par DRM. Les livres chiffrés ne peuvent pas être modifiés.|Este EPUB tiene DRM. No se pueden editar libros cifrados.
+Ресурс не найден в манифесте EPUB.|Resource not found in the EPUB manifest.|Ressource im EPUB-Manifest nicht gefunden.|Ressource absente du manifeste EPUB.|No se encontró el recurso en el manifiesto EPUB.
+Этот ресурс недоступен для редактирования.|This resource cannot be edited.|Diese Ressource kann nicht bearbeitet werden.|Cette ressource ne peut pas être modifiée.|Este recurso no se puede editar.
+Переименовываемый ресурс отсутствует в EPUB.|The resource to rename is missing.|Die umzubenennende Ressource fehlt.|La ressource à renommer est absente.|Falta el recurso que se desea renombrar.
+Файл с таким именем уже существует в EPUB.|A file with this name already exists in the EPUB.|Eine Datei mit diesem Namen existiert bereits in der EPUB-Datei.|Un fichier porte déjà ce nom dans l’EPUB.|Ya existe un archivo con este nombre en el EPUB.
+Ресурс исчез во время переименования.|The resource disappeared during renaming.|Die Ressource ist beim Umbenennen verschwunden.|La ressource a disparu pendant le renommage.|El recurso desapareció al renombrar.
+Отсутствует пакет EPUB.|The EPUB package is missing.|Das EPUB-Paket fehlt.|Le paquet EPUB est absent.|Falta el paquete EPUB.
+Отсутствуют метаданные EPUB.|EPUB metadata is missing.|EPUB-Metadaten fehlen.|Les métadonnées EPUB sont absentes.|Faltan los metadatos EPUB.
+Выберите изображение обложки до 25 МБ и 16000 × 16000 пикселей.|Choose a cover image up to 25 MB and 16000 × 16000 pixels.|Wählen Sie ein Coverbild bis 25 MB und 16000 × 16000 Pixel.|Choisissez une couverture de 25 Mo et 16000 × 16000 pixels maximum.|Elija una portada de hasta 25 MB y 16000 × 16000 píxeles.
+Отсутствует манифест EPUB.|The EPUB manifest is missing.|Das EPUB-Manifest fehlt.|Le manifeste EPUB est absent.|Falta el manifiesto EPUB.
+Не удалось прочитать изображение обложки.|Could not read the cover image.|Das Coverbild konnte nicht gelesen werden.|Impossible de lire l’image de couverture.|No se pudo leer la imagen de portada.
+Сохранение доступно только в формате EPUB.|Only saving as EPUB is supported.|Sichern ist nur als EPUB möglich.|Seul l’enregistrement au format EPUB est possible.|Solo se puede guardar en formato EPUB.
+Нельзя сохранять EPUB поверх символической ссылки.|Cannot overwrite a symbolic link with an EPUB.|Eine symbolische Verknüpfung kann nicht mit EPUB überschrieben werden.|Impossible d’écraser un lien symbolique avec un EPUB.|No se puede sobrescribir un enlace simbólico con un EPUB.
+Каталог предпросмотра уже существует.|The preview folder already exists.|Der Vorschauordner existiert bereits.|Le dossier d’aperçu existe déjà.|La carpeta de vista previa ya existe.
+Небезопасный путь в EPUB.|Unsafe path in EPUB.|Unsicherer Pfad in EPUB.|Chemin non sûr dans l’EPUB.|Ruta no segura en el EPUB.
+XML с пользовательскими сущностями не поддерживается.|XML with custom entities is not supported.|XML mit benutzerdefinierten Entitäten wird nicht unterstützt.|Le XML avec des entités personnalisées n’est pas pris en charge.|No se admite XML con entidades personalizadas.
+Отсутствует manifest или spine.|Manifest or spine is missing.|Manifest oder Spine fehlt.|Manifest ou spine absent.|Falta manifest o spine.
+Манифест EPUB содержит повторяющийся ID, небезопасную ссылку или отсутствующий файл.|The EPUB manifest has a duplicate ID, unsafe reference or missing file.|Das EPUB-Manifest enthält eine doppelte ID, einen unsicheren Verweis oder eine fehlende Datei.|Le manifeste EPUB contient un ID dupliqué, une référence non sûre ou un fichier absent.|El manifiesto EPUB tiene un ID duplicado, una referencia no segura o un archivo ausente.
+Список чтения ссылается на отсутствующий ресурс.|The reading order refers to a missing resource.|Die Lesereihenfolge verweist auf eine fehlende Ressource.|L’ordre de lecture pointe vers une ressource absente.|El orden de lectura apunta a un recurso ausente.
+В EPUB есть JavaScript. Он может создавать ссылки на файлы во время чтения, поэтому безопасное переименование ресурсов этой книги недоступно.|This EPUB contains JavaScript that may create file references while reading. Safe resource renaming is unavailable for this book.|Dieses EPUB enthält JavaScript, das beim Lesen Dateiverweise erzeugen kann. Sicheres Umbenennen ist deshalb nicht möglich.|Cet EPUB contient du JavaScript pouvant créer des références aux fichiers. Le renommage sûr n’est pas disponible pour ce livre.|Este EPUB contiene JavaScript que puede crear referencias durante la lectura. No es posible renombrar recursos de forma segura.
+Книга содержит исполняемые сценарии. Безопасное переименование файлов с динамическими ссылками недоступно.|This book contains executable scripts. Files with dynamic references cannot be safely renamed.|Dieses Buch enthält ausführbare Skripte. Dateien mit dynamischen Verweisen können nicht sicher umbenannt werden.|Ce livre contient des scripts exécutables. Les fichiers avec des références dynamiques ne peuvent pas être renommés sûrement.|Este libro contiene scripts ejecutables. No se pueden renombrar de forma segura archivos con referencias dinámicas.
+Новая вкладка библиотеки|New library tab|Neuer Bibliothekstab|Nouvel onglet de bibliothèque|Nueva pestaña de biblioteca
+Вернуть исключённые книги|Restore excluded books|Ausgeschlossene Bücher wiederherstellen|Rétablir les livres exclus|Restaurar libros excluidos
+Не поддерживается кодировка ресурса %@. Используйте UTF-8 или UTF-16.|Unsupported encoding in %@. Use UTF-8 or UTF-16.|Nicht unterstützte Codierung in %@. Verwenden Sie UTF-8 oder UTF-16.|Encodage non pris en charge dans %@. Utilisez UTF-8 ou UTF-16.|Codificación no admitida en %@. Use UTF-8 o UTF-16.
+Не удалось прочитать CSS для обновления ссылок: %@|Could not read CSS to update references: %@|CSS zum Aktualisieren der Verweise konnte nicht gelesen werden: %@|Impossible de lire le CSS pour mettre à jour les références : %@|No se pudo leer CSS para actualizar referencias: %@
+Не удалось безопасно обновить ссылки в %@: %@|Could not safely update references in %@: %@|Verweise in %@ konnten nicht sicher aktualisiert werden: %@|Impossible de mettre à jour sûrement les références dans %@ : %@|No se pudieron actualizar referencias de forma segura en %@: %@
+Отсутствует ресурс: %@|Missing resource: %@|Fehlende Ressource: %@|Ressource absente : %@|Recurso ausente: %@
+Ошибка XML: %@|XML error: %@|XML-Fehler: %@|Erreur XML : %@|Error XML: %@
+Некорректный XML: %@|Invalid XML: %@|Ungültiges XML: %@|XML incorrect : %@|XML no válido: %@
+Сайт вернул ошибку HTTP %@. Попробуйте другой источник или повторите позже.|The website returned HTTP %@. Try another source or try again later.|Die Website meldet HTTP %@. Versuchen Sie eine andere Quelle oder später erneut.|Le site a renvoyé HTTP %@. Essayez une autre source ou réessayez plus tard.|El sitio devolvió HTTP %@. Pruebe otra fuente o inténtelo más tarde.
+%@ не предоставил результаты. Откройте сайт в браузере и вставьте прямую ссылку на страницу книги.|%@ returned no results. Open the website in a browser and paste a direct book-page link.|%@ lieferte keine Ergebnisse. Öffnen Sie die Website im Browser und fügen Sie einen direkten Buchlink ein.|%@ n’a renvoyé aucun résultat. Ouvrez le site dans un navigateur et collez le lien direct du livre.|%@ no devolvió resultados. Abra el sitio en el navegador y pegue el enlace directo al libro.
+Укажите новое имя в той же папке, сохранив расширение. Символы /, \, :, #, ?, % и управляющие символы не допускаются.|Enter a new name in the same folder and keep the extension. Characters /, \, :, #, ?, %, and control characters are not allowed.|Geben Sie einen neuen Namen im selben Ordner mit gleicher Erweiterung ein. Die Zeichen /, \, :, #, ?, % und Steuerzeichen sind unzulässig.|Saisissez un nouveau nom dans le même dossier en conservant l’extension. Les caractères /, \, :, #, ?, %, et de contrôle sont interdits.|Introduzca un nombre en la misma carpeta conservando la extensión. No se permiten /, \, :, #, ?, %, ni caracteres de control.
+EPUB содержит цифровую подпись. Переименование сделает её недействительной и поэтому недоступно.|This EPUB has a digital signature. Renaming would invalidate it and is therefore unavailable.|Dieses EPUB enthält eine digitale Signatur. Umbenennen würde sie ungültig machen und ist daher nicht möglich.|Cet EPUB contient une signature numérique. Le renommage l’invaliderait et n’est donc pas disponible.|Este EPUB contiene una firma digital. Renombrar la invalidaría y por eso no está disponible.
+"""#
+}
+
+func L(_ source: String) -> String {
+    FolioLocalization.string(source, language: FolioLocalization.currentLanguage)
+}
+
+func LFormat(_ source: String, _ arguments: CVarArg...) -> String {
+    let language = FolioLocalization.currentLanguage
+    return String(format: FolioLocalization.string(source, language: language), locale: Locale(identifier: language), arguments: arguments)
+}

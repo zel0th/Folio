@@ -1,0 +1,657 @@
+import AppKit
+import Combine
+import CryptoKit
+import ImageIO
+import FolioCore
+import FolioMetadata
+import UniformTypeIdentifiers
+
+func canonicalBookPath(_ url: URL) -> String {
+    url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
+}
+
+func sameBookURL(_ first: URL?, _ second: URL?) -> Bool {
+    guard let first, let second else { return first == nil && second == nil }
+    return canonicalBookPath(first) == canonicalBookPath(second)
+}
+
+enum LibraryFilter: Hashable { case all, author(String), series(String), authorSeries(String, String), book(URL) }
+
+struct BookOpenRequest: Codable, Hashable { let url: URL; let mode: String }
+
+struct ResourceChange: Identifiable {
+    var id: String { path }
+    let path: String
+    let before: String
+    let after: String
+}
+
+@MainActor private final class WeakLibraryStore {
+    weak var value: LibraryStore?
+    init(_ value: LibraryStore) { self.value = value }
+}
+
+@MainActor
+final class LibraryStore: ObservableObject {
+    private static var instances: [WeakLibraryStore] = []
+    @Published var books: [BookItem] = []
+    @Published var selection: URL?
+    @Published var query = ""
+    @Published var filter: LibraryFilter = .all
+    @Published var isBusy = false
+    @Published var status = L("Выберите папку с книгами")
+    @Published var errorMessage: String?
+    @Published var editor: BookEditor?
+    @Published var showingMetadataSearch = false
+    @Published var libraryURL: URL?
+    private var accessURL: URL?
+    private var refreshRequested = false
+    private var excludedPaths: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "excludedBookPaths") ?? []) }
+    var hasExcludedBooks: Bool {
+        guard let folder = libraryURL else { return false }
+        return excludedPaths.contains { sameBookURL(URL(fileURLWithPath: $0).deletingLastPathComponent(), folder) }
+    }
+
+    var selectedBook: BookItem? { books.first { sameBookURL($0.id, selection) } }
+    var filteredBooks: [BookItem] {
+        books.filter { book in
+            let matches: Bool
+            switch filter {
+            case .all: matches = true
+            case .author(let author): matches = author.isEmpty ? book.metadata.authors.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) : book.metadata.authors.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == author }
+            case .series(let series): matches = book.metadata.series == series
+            case .authorSeries(let author, let series): matches = (author.isEmpty ? book.metadata.authors.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) : book.metadata.authors.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == author }) && book.metadata.series == series
+            case .book(let url): matches = sameBookURL(book.id, url)
+            }
+            let text = ([book.metadata.title, book.metadata.series] + book.metadata.authors).joined(separator: " ")
+            return matches && (query.isEmpty || text.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    init(loadLibrary: Bool = true) {
+        if let path = ProcessInfo.processInfo.environment["FOLIO_LIBRARY"] {
+            libraryURL = URL(fileURLWithPath: path, isDirectory: true)
+        } else if let bookmark = UserDefaults.standard.data(forKey: "libraryBookmark") {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale) {
+                if url.startAccessingSecurityScopedResource() { accessURL = url }
+                libraryURL = url
+            }
+        }
+        if loadLibrary, libraryURL != nil { refresh() }
+        Self.instances.removeAll { $0.value == nil }
+        Self.instances.append(WeakLibraryStore(self))
+    }
+
+    static func prepareToQuit() -> Bool {
+        for store in instances.compactMap(\.value) {
+            if !store.confirmEditorCanClose() { return false }
+        }
+        return true
+    }
+
+    private func notifyLibraryChanged() {
+        for other in Self.instances.compactMap(\.value) where other !== self && sameBookURL(other.libraryURL, libraryURL) {
+            other.refresh()
+        }
+    }
+
+    func openDocument(_ request: BookOpenRequest) {
+        do {
+            editor = try BookEditor(url: request.url)
+            editor?.workspaceTab = request.mode
+            selection = request.url
+            if libraryURL == nil { libraryURL = request.url.deletingLastPathComponent() }
+        } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func chooseLibrary() {
+        guard !isBusy, discardOrSaveEditor() else { return }
+        let panel = NSOpenPanel()
+        panel.title = L("Папка библиотеки")
+        panel.message = L("Все EPUB будут храниться прямо в этой папке. Вложенные папки не используются.")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = L("Выбрать")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        accessURL?.stopAccessingSecurityScopedResource()
+        accessURL = url.startAccessingSecurityScopedResource() ? url : nil
+        libraryURL = url
+        if let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(data, forKey: "libraryBookmark")
+        }
+        selection = nil
+        filter = .all
+        refresh()
+    }
+
+    func refresh() {
+        guard let folder = libraryURL else { return }
+        guard !isBusy else { refreshRequested = true; return }
+        isBusy = true
+        status = L("Чтение EPUB…")
+        Task { [weak self] in
+            let cached = await LibraryCatalogCache.shared.cachedSnapshot(in: folder)
+            if let self, sameBookURL(self.libraryURL, folder), self.books.isEmpty {
+                self.applyCatalog(cached)
+            }
+            let result = await LibraryCatalogCache.shared.scan(folder)
+            guard let self else { return }
+            if sameBookURL(self.libraryURL, folder) {
+                self.applyCatalog(result.books)
+                self.status = LFormat("Книг: %d", self.books.count) + (result.failures.isEmpty ? "" : LFormat(" · Не прочитано: %d", result.failures.count))
+                if !result.failures.isEmpty { self.errorMessage = L("Не удалось прочитать некоторые файлы:") + "\n\n" + result.failures.prefix(12).map(L).joined(separator: "\n") }
+            }
+            self.isBusy = false
+            if self.refreshRequested || !sameBookURL(self.libraryURL, folder) {
+                self.refreshRequested = false
+                self.refresh()
+            }
+        }
+    }
+
+    private func applyCatalog(_ entries: [BookItem]) {
+        let excluded = excludedPaths
+        books = excluded.isEmpty ? entries : entries.filter { !excluded.contains(canonicalBookPath($0.id)) }
+        let selectedPath = selection.map(canonicalBookPath)
+        if selectedPath == nil || !books.contains(where: { canonicalBookPath($0.id) == selectedPath }) { selection = books.first?.id }
+    }
+
+    func importBooks() {
+        guard !isBusy else { return }
+        if libraryURL == nil { chooseLibrary() }
+        guard libraryURL != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = L("Добавить EPUB")
+        panel.message = L("Книги будут скопированы в папку библиотеки и получат имена по метаданным.")
+        panel.allowedContentTypes = [UTType(filenameExtension: "epub") ?? .data]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        importURLs(panel.urls)
+    }
+
+    func importURLs(_ urls: [URL]) {
+        guard !isBusy else { return }
+        if libraryURL == nil { chooseLibrary() }
+        guard let folder = libraryURL else { return }
+        isBusy = true
+        status = L("Добавление книг…")
+        Task {
+            let failures = await Task.detached(priority: .userInitiated) {
+                var failures: [String] = []
+                for source in urls {
+                    let scoped = source.startAccessingSecurityScopedResource()
+                    defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+                    do {
+                        guard source.pathExtension.lowercased() == "epub" else { throw FolioError.message(L("Поддерживаются только файлы EPUB.")) }
+                        let document = try EPUBDocument(url: source)
+                        let destination = folder.appendingPathComponent(BookNaming.filename(for: document.metadata))
+                        if sameBookURL(source, destination) { continue }
+                        guard !FileManager.default.fileExists(atPath: destination.path) else { throw FolioError.message(LFormat("Книга с таким именем уже существует: %@", destination.lastPathComponent)) }
+                        try FileManager.default.copyItem(at: source, to: destination)
+                    } catch { failures.append("\(source.lastPathComponent): \(error.localizedDescription)") }
+                }
+                return failures
+            }.value
+            isBusy = false
+            refresh()
+            notifyLibraryChanged()
+            if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+        }
+    }
+
+    func openEditor(_ book: BookItem) {
+        guard !isBusy else { return }
+        if sameBookURL(editor?.originalURL, book.id) { return }
+        guard discardOrSaveEditor() else { return }
+        do {
+            editor = try BookEditor(url: book.id)
+            selection = book.id
+        } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func reveal(_ book: BookItem) { NSWorkspace.shared.activateFileViewerSelecting([book.id]) }
+
+    @discardableResult
+    func saveEditor() -> Bool {
+        guard let editor else { return true }
+        do {
+            try editor.commitSourceThrowing()
+            guard !editor.metadata.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FolioError.message(L("Укажите название книги.")) }
+            let year = editor.metadata.publicationYear
+            guard year.isEmpty || (year.count == 4 && year.allSatisfy(\.isNumber)) else { throw FolioError.message(L("Год должен содержать четыре цифры или оставаться пустым.")) }
+            guard try BookEditor.fingerprint(editor.originalURL) == editor.originalFingerprint else {
+                throw FolioError.message(L("Файл изменён другой программой после открытия. Закройте редактор и откройте книгу заново, чтобы не потерять внешние изменения."))
+            }
+            let target = editor.originalURL.deletingLastPathComponent().appendingPathComponent(BookNaming.filename(for: editor.metadata))
+            if !sameBookURL(target, editor.originalURL) && FileManager.default.fileExists(atPath: target.path) {
+                throw FolioError.message(LFormat("Имя уже занято: %@. Измените метаданные; другая книга не будет перезаписана.", target.lastPathComponent))
+            }
+            try editor.document.updateMetadata(editor.metadata)
+            try editor.backupOriginal()
+            try editor.document.save(to: editor.originalURL)
+            if !sameBookURL(target, editor.originalURL) { try FileManager.default.moveItem(at: editor.originalURL, to: target) }
+            let activeTab = editor.workspaceTab
+            let resource = editor.selectedResource
+            let readerPath = editor.readerPath
+            let readerFragment = editor.readerFragment
+            let readerFontSize = editor.readerFontSize
+            let readerShowsChapters = editor.readerShowsChapters
+            self.editor = try BookEditor(url: target)
+            self.editor?.workspaceTab = activeTab
+            self.editor?.readerPath = readerPath
+            self.editor?.readerFragment = readerFragment
+            self.editor?.readerFontSize = readerFontSize
+            self.editor?.readerShowsChapters = readerShowsChapters
+            if let resource { self.editor?.selectResource(resource) }
+            selection = target
+            status = LFormat("Сохранено: %@", target.lastPathComponent)
+            refresh()
+            notifyLibraryChanged()
+            return true
+        } catch {
+            errorMessage = L(error.localizedDescription)
+            return false
+        }
+    }
+
+    func closeEditor() {
+        if discardOrSaveEditor() { refresh() }
+    }
+
+    @discardableResult
+    func discardOrSaveEditor() -> Bool {
+        guard confirmEditorCanClose() else { return false }
+        editor = nil
+        return true
+    }
+
+    /// Closing a native window must not replace its scene while AppKit tears it down.
+    @discardableResult
+    func confirmEditorCanClose() -> Bool {
+        guard let current = editor else { return true }
+        if current.isDirty {
+            let alert = NSAlert()
+            alert.messageText = L("Сохранить изменения в книге?")
+            alert.informativeText = current.metadata.title
+            alert.addButton(withTitle: L("Сохранить"))
+            alert.addButton(withTitle: L("Отмена"))
+            alert.addButton(withTitle: L("Не сохранять"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: guard saveEditor() else { return false }
+            case .alertSecondButtonReturn: return false
+            default: break
+            }
+        }
+        return true
+    }
+
+    func renameLibrary() {
+        guard !isBusy, discardOrSaveEditor() else { return }
+        let changes = books.compactMap { book -> (URL, URL)? in
+            let target = book.id.deletingLastPathComponent().appendingPathComponent(BookNaming.filename(for: book.metadata))
+            return sameBookURL(target, book.id) ? nil : (book.id, target)
+        }
+        guard !changes.isEmpty else { status = L("Имена книг уже соответствуют шаблону"); return }
+        let destinations = changes.map { $0.1.path.lowercased() }
+        guard Set(destinations).count == destinations.count,
+              changes.allSatisfy({ !FileManager.default.fileExists(atPath: $0.1.path) }) else {
+            errorMessage = L("Есть совпадающие имена книг. Уточните метаданные этих книг перед переименованием.")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = LFormat("Переименовать книг: %d?", changes.count)
+        alert.informativeText = changes.prefix(6).map { "\($0.0.lastPathComponent) → \($0.1.lastPathComponent)" }.joined(separator: "\n")
+        alert.addButton(withTitle: L("Переименовать"))
+        alert.addButton(withTitle: L("Отмена"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do { for (old, new) in changes { try FileManager.default.moveItem(at: old, to: new) } }
+        catch { errorMessage = L(error.localizedDescription) }
+        refresh()
+        notifyLibraryChanged()
+    }
+
+    func requestRemoval(_ book: BookItem) {
+        guard !isBusy else { return }
+        if Self.instances.compactMap(\.value).contains(where: { sameBookURL($0.editor?.originalURL, book.id) && $0.editor?.isDirty == true }) {
+            errorMessage = L("Сначала сохраните или отмените изменения этой книги в открытой вкладке.")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L("Удалить книгу?")
+        alert.informativeText = book.metadata.title + "\n\n" + L("Убрать из библиотеки — файл останется на диске. Переместить в Корзину — удалить EPUB из папки книг.")
+        alert.addButton(withTitle: L("Убрать из библиотеки"))
+        alert.addButton(withTitle: L("Переместить в Корзину"))
+        alert.addButton(withTitle: L("Отмена"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: excludeBook(book.id)
+        case .alertSecondButtonReturn:
+            do {
+                try FileManager.default.trashItem(at: book.id, resultingItemURL: nil)
+                for store in Self.instances.compactMap(\.value) where sameBookURL(store.editor?.originalURL, book.id) {
+                    store.editor = nil
+                }
+                refresh()
+                notifyLibraryChanged()
+            } catch { errorMessage = L(error.localizedDescription) }
+        default: break
+        }
+    }
+
+    func excludeBook(_ url: URL) {
+        var paths = excludedPaths
+        paths.insert(canonicalBookPath(url))
+        UserDefaults.standard.set(Array(paths).sorted(), forKey: "excludedBookPaths")
+        books.removeAll { sameBookURL($0.id, url) }
+        if sameBookURL(selection, url) { selection = books.first?.id }
+        status = L("Книга убрана из библиотеки. Файл сохранён на диске.")
+        notifyLibraryChanged()
+    }
+
+    func restoreExcludedBooks() {
+        guard let folder = libraryURL else { return }
+        let retained = excludedPaths.filter { !sameBookURL(URL(fileURLWithPath: $0).deletingLastPathComponent(), folder) }
+        UserDefaults.standard.set(Array(retained).sorted(), forKey: "excludedBookPaths")
+        refresh()
+        notifyLibraryChanged()
+    }
+}
+
+enum FolioError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { if case .message(let text) = self { return text }; return nil }
+}
+
+@MainActor
+final class BookEditor: ObservableObject {
+    let document: EPUBDocument
+    let originalURL: URL
+    let originalFingerprint: String
+    @Published var metadata: BookMetadata { didSet { if metadata != oldValue { isDirty = true } } }
+    @Published var selectedResource: String?
+    @Published var sourceText = "" { didSet { if !loading && oldValue != sourceText { isDirty = true } } }
+    @Published var isDirty = false
+    @Published var coverData: Data?
+    @Published var previewURL: URL?
+    @Published var issues: [String] = []
+    @Published var errorMessage: String?
+    @Published var workspaceTab = "metadata"
+    @Published var changedResourceIDs: Set<String> = []
+    @Published var optimizationChanges: [ResourceChange] = []
+    @Published var optimizationMessage = ""
+    @Published var previewRevision = 0
+    @Published var readerPath = ""
+    @Published var readerFragment: String?
+    @Published var readerFontSize = 19.0
+    @Published var readerShowsChapters = true
+    let previewRootURL: URL?
+    private var loadedSource = ""
+    private var loading = false
+    private var preOptimizationChangedIDs: Set<String> = []
+    var resources: [EPUBResource] { document.resources }
+
+    init(url: URL) throws {
+        originalURL = url
+        originalFingerprint = try Self.fingerprint(url)
+        document = try EPUBDocument(url: url)
+        metadata = document.metadata
+        coverData = document.coverData
+        previewRootURL = FileManager.default.temporaryDirectory.appendingPathComponent("Folio-Preview-\(UUID().uuidString)", isDirectory: true)
+        issues = document.validate()
+        if let first = document.readingOrder.first ?? resources.first(where: \.isEditable) { selectResource(first.id) }
+        isDirty = false
+    }
+
+    deinit { if let root = previewRootURL { try? FileManager.default.removeItem(at: root) } }
+
+    static func fingerprint(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func selectResource(_ path: String) {
+        do {
+            try commitSourceThrowing()
+            guard let resource = resources.first(where: { $0.id == path }) else { return }
+            let text = resource.isEditable ? try document.text(for: path) : ""
+            loading = true
+            selectedResource = path
+            sourceText = text
+            loadedSource = text
+            loading = false
+            updatePreview()
+        } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func commitSourceThrowing() throws {
+        if let path = selectedResource, sourceText != loadedSource {
+            try document.updateText(sourceText, for: path)
+            changedResourceIDs.insert(path)
+            loadedSource = sourceText
+            issues = document.validate()
+        }
+    }
+
+    func commitSource() {
+        do { try commitSourceThrowing() } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func validateDraft() {
+        do {
+            try commitSourceThrowing()
+            try document.updateMetadata(metadata)
+            issues = document.validate()
+        } catch { issues = [error.localizedDescription] }
+    }
+
+    func optimizeCurrent() {
+        guard let resource = resources.first(where: { $0.id == selectedResource && $0.isEditable }) else { return }
+        optimize([resource])
+    }
+
+    func optimizeAll() {
+        optimize(resources.filter(\.isEditable))
+    }
+
+    private func optimize(_ targets: [EPUBResource]) {
+        do {
+            try commitSourceThrowing()
+            var changes: [ResourceChange] = []
+            let previousMarkers = changedResourceIDs
+            for resource in targets {
+                let text = try document.text(for: resource.id)
+                let optimized = EPUBOptimizer.optimize(text, mediaType: resource.mediaType)
+                if optimized != text { changes.append(ResourceChange(path: resource.id, before: text, after: optimized)) }
+            }
+            var applied: [ResourceChange] = []
+            do {
+                for change in changes {
+                    try document.updateText(change.after, for: change.path)
+                    applied.append(change)
+                }
+            } catch {
+                for change in applied { try? document.updateText(change.before, for: change.path) }
+                throw error
+            }
+            optimizationChanges = changes
+            preOptimizationChangedIDs = previousMarkers
+            optimizationMessage = changes.isEmpty ? L("Форматирование уже соответствует выбранным правилам.") : LFormat("Изменено файлов: %d", changes.count)
+            changedResourceIDs.formUnion(changes.map(\.path))
+            if let path = selectedResource, resources.contains(where: { $0.id == path && $0.isEditable }) {
+                loading = true
+                sourceText = try document.text(for: path)
+                loadedSource = sourceText
+                loading = false
+            }
+            if !changes.isEmpty { isDirty = true }
+            issues = document.validate()
+            updatePreview()
+        } catch { loading = false; errorMessage = L(error.localizedDescription) }
+    }
+
+    func undoOptimization() {
+        do {
+            try commitSourceThrowing()
+            for change in optimizationChanges {
+                guard try document.text(for: change.path) == change.after else {
+                    throw FolioError.message(L("После оптимизации файл был отредактирован. Отмена оптимизации могла бы удалить эти правки."))
+                }
+            }
+            for change in optimizationChanges { try document.updateText(change.before, for: change.path) }
+            changedResourceIDs.subtract(optimizationChanges.map(\.path))
+            changedResourceIDs.formUnion(preOptimizationChangedIDs)
+            optimizationChanges = []
+            optimizationMessage = L("Оптимизация отменена.")
+            if let path = selectedResource, resources.contains(where: { $0.id == path && $0.isEditable }) {
+                loading = true
+                sourceText = try document.text(for: path)
+                loadedSource = sourceText
+                loading = false
+            }
+            updatePreview()
+        } catch { loading = false; errorMessage = L(error.localizedDescription) }
+    }
+
+    func resourceData(_ path: String) -> Data? { try? document.data(for: path) }
+
+    func resourceDeletionChanges(_ path: String) -> [String]? {
+        do {
+            try commitSourceThrowing()
+            return try document.resourceDeletionChanges(for: path)
+        } catch { errorMessage = L(error.localizedDescription); return nil }
+    }
+
+    @discardableResult
+    func deleteResource(_ path: String) -> Bool {
+        do {
+            try commitSourceThrowing()
+            let oldResources = resources.map(\.id)
+            let oldReadingOrder = document.readingOrder.map(\.id)
+            let selectedIndex = oldResources.firstIndex(of: path) ?? 0
+            let readingIndex = oldReadingOrder.firstIndex(of: path) ?? 0
+            let changes = try document.deleteResource(path: path)
+            let remaining = resources
+            let nextSelection = selectedResource == path
+                ? (remaining.isEmpty ? nil : remaining[min(selectedIndex, remaining.count - 1)].id)
+                : selectedResource
+            loading = true
+            selectedResource = nextSelection
+            if let selected = remaining.first(where: { $0.id == nextSelection }), selected.isEditable {
+                sourceText = try document.text(for: selected.id)
+            } else { sourceText = "" }
+            loadedSource = sourceText
+            loading = false
+            if readerPath == path {
+                let reading = document.readingOrder
+                readerPath = reading.isEmpty ? "" : reading[min(readingIndex, reading.count - 1)].id
+                readerFragment = nil
+            }
+            changedResourceIDs.remove(path)
+            changedResourceIDs.formUnion(changes.filter { $0 != path })
+            optimizationChanges = []
+            coverData = document.coverData
+            isDirty = true
+            issues = document.validate()
+            updatePreview()
+            return true
+        } catch { loading = false; errorMessage = L(error.localizedDescription); return false }
+    }
+
+    func renameResource(_ path: String, to newName: String) {
+        do {
+            try commitSourceThrowing()
+            let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !name.contains("/"), !name.contains("\\"), name != ".", name != ".." else {
+                throw FolioError.message(L("Укажите имя файла без пути и разделителей папок."))
+            }
+            let parent = (path as NSString).deletingLastPathComponent
+            let destination = parent.isEmpty ? name : parent + "/" + name
+            let changes = try document.renameResource(from: path, to: destination)
+            guard !changes.isEmpty else { return }
+            changedResourceIDs.remove(path)
+            changedResourceIDs.formUnion(changes.filter { $0 != path })
+            if readerPath == path { readerPath = destination }
+            optimizationChanges = []
+            isDirty = true
+            let selected = selectedResource == path ? destination : selectedResource
+            if let selected, let resource = resources.first(where: { $0.id == selected }) {
+                let text = resource.isEditable ? try document.text(for: selected) : ""
+                loading = true
+                selectedResource = selected
+                sourceText = text
+                loadedSource = text
+                loading = false
+            }
+            issues = document.validate()
+            updatePreview()
+        } catch { loading = false; errorMessage = L(error.localizedDescription) }
+    }
+
+    func chooseCover() {
+        let panel = NSOpenPanel()
+        panel.title = L("Выбрать обложку")
+        panel.allowedContentTypes = [.jpeg, .png]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { setCover(try Data(contentsOf: url)) } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func setCover(_ data: Data) {
+        do {
+            guard NSImage(data: data) != nil else { throw FolioError.message(L("Файл не является изображением.")) }
+            try commitSourceThrowing()
+            try document.setCover(data: data)
+            if let path = selectedResource, resources.contains(where: { $0.id == path && $0.isEditable }) {
+                let current = try document.text(for: path)
+                loading = true
+                sourceText = current
+                loadedSource = current
+                loading = false
+            }
+            coverData = document.coverData
+            isDirty = true
+            updatePreview()
+        } catch { loading = false; errorMessage = L(error.localizedDescription) }
+    }
+
+    func apply(_ candidate: MetadataCandidate) {
+        let incoming = candidate.metadata
+        if !incoming.title.isEmpty { metadata.title = incoming.title }
+        if !incoming.authors.isEmpty { metadata.authors = incoming.authors }
+        if !incoming.publicationYear.isEmpty { metadata.publicationYear = incoming.publicationYear }
+        if !incoming.language.isEmpty { metadata.language = incoming.language }
+        if !incoming.publisher.isEmpty { metadata.publisher = incoming.publisher }
+        if !incoming.identifier.isEmpty { metadata.identifier = incoming.identifier }
+        if !incoming.description.isEmpty { metadata.description = incoming.description }
+        if !incoming.subjects.isEmpty { metadata.subjects = incoming.subjects }
+        if !incoming.series.isEmpty { metadata.series = incoming.series; metadata.seriesIndex = incoming.seriesIndex }
+    }
+
+    func updatePreview() {
+        do {
+            try commitSourceThrowing()
+            guard let root = previewRootURL else { return }
+            if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
+            try document.extractPreview(to: root)
+            let path = resources.first(where: { $0.id == selectedResource && $0.mediaType.contains("html") })?.id ?? document.readingOrder.first?.id
+            previewURL = path.map { root.appendingPathComponent($0) }
+            previewRevision += 1
+        } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func backupOriginal() throws {
+        let support: URL
+        if let testDirectory = ProcessInfo.processInfo.environment["FOLIO_DATA_DIRECTORY"] {
+            support = URL(fileURLWithPath: testDirectory, isDirectory: true)
+        } else {
+            support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        }
+        let folder = support.appendingPathComponent("Folio/Backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let backup = folder.appendingPathComponent("\(originalFingerprint).epub")
+        if !FileManager.default.fileExists(atPath: backup.path) { try FileManager.default.copyItem(at: originalURL, to: backup) }
+    }
+}

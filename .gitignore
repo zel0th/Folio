@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+build/
+dist/
+*.DS_Store
+*.xcuserstate
+Resources/AppIcon.icns
+__pycache__/
+*.pyc

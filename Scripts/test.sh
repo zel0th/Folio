@@ -1,0 +1,77 @@
+#!/bin/bash
+set -euo pipefail
+
+# Standalone regression runners support Macs with only Command Line Tools,
+# whose SDK installation may not provide the XCTest framework.
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_ROOT="$PROJECT_ROOT/.build/regression"
+export CLANG_MODULE_CACHE_PATH="$PROJECT_ROOT/.build/module-cache"
+mkdir -p "$TEST_ROOT" "$CLANG_MODULE_CACHE_PATH"
+cd "$PROJECT_ROOT"
+
+swiftc -D FOLIO_STANDALONE_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I Sources/CZlib Sources/FolioCore/*.swift \
+    Tests/FolioCoreTests/EPUBRegression.swift \
+    Tests/FolioCoreTests/ZIPRegression.swift \
+    Tests/FolioCoreTests/EPUBOptimizerRegression.swift \
+    -o "$TEST_ROOT/core-tests"
+"$TEST_ROOT/core-tests"
+
+swiftc -D FOLIO_RENAME_STANDALONE_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I Sources/CZlib Sources/FolioCore/*.swift Tests/FolioCoreTests/ResourceRenameRegression.swift \
+    -o "$TEST_ROOT/rename-tests"
+"$TEST_ROOT/rename-tests"
+
+swiftc -D FOLIO_DELETE_STANDALONE_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I Sources/CZlib Sources/FolioCore/*.swift Tests/FolioCoreTests/ResourceDeleteRegression.swift \
+    -o "$TEST_ROOT/delete-tests"
+"$TEST_ROOT/delete-tests"
+
+swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/WindowLifecycle.swift \
+    Tests/Integration/WindowLifecycleRegression.swift -o "$TEST_ROOT/window-tests"
+"$TEST_ROOT/window-tests"
+
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/ReaderDocumentBuilder.swift Tests/Integration/ReaderRegression.swift \
+    -o "$TEST_ROOT/reader-tests"
+"$TEST_ROOT/reader-tests"
+
+swiftc -D FOLIO_SYNTAX_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/SyntaxHighlighter.swift Tests/Integration/SyntaxRegression.swift \
+    -o "$TEST_ROOT/syntax-tests"
+"$TEST_ROOT/syntax-tests"
+
+swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/Localization.swift \
+    Sources/Folio/AppPreferences.swift Tests/Integration/LocalizationRegression.swift \
+    -o "$TEST_ROOT/localization-tests"
+"$TEST_ROOT/localization-tests"
+
+swiftc -emit-library -emit-module -module-name FolioCore \
+    -module-cache-path "$CLANG_MODULE_CACHE_PATH" -I Sources/CZlib \
+    Sources/FolioCore/*.swift -o "$TEST_ROOT/libFolioCore.dylib" \
+    -emit-module-path "$TEST_ROOT/FolioCore.swiftmodule"
+swiftc -D FOLIO_METADATA_SMOKE -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    Sources/FolioMetadata/*.swift Tests/FolioMetadataTests/MetadataSmoke.swift \
+    -o "$TEST_ROOT/metadata-tests"
+"$TEST_ROOT/metadata-tests"
+
+swiftc -emit-library -emit-module -module-name FolioMetadata \
+    -module-cache-path "$CLANG_MODULE_CACHE_PATH" -I "$TEST_ROOT" -I Sources/CZlib \
+    -L "$TEST_ROOT" -lFolioCore -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    Sources/FolioMetadata/*.swift -o "$TEST_ROOT/libFolioMetadata.dylib" \
+    -emit-module-path "$TEST_ROOT/FolioMetadata.swiftmodule"
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/Views/LibraryTree.swift Tests/Integration/LibraryRegression.swift \
+    -o "$TEST_ROOT/library-tests"
+python3 Scripts/make-fixtures.py
+"$TEST_ROOT/library-tests" "$PROJECT_ROOT/build/Fixtures"
+
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" Sources/Folio/LibraryCatalogCache.swift \
+    Tests/Integration/LibraryCacheRegression.swift -o "$TEST_ROOT/cache-tests"
+"$TEST_ROOT/cache-tests" "$PROJECT_ROOT/build/Fixtures"
