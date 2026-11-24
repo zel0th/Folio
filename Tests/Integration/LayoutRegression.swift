@@ -327,8 +327,7 @@ private final class LayoutRegressionDriver: ObservableObject {
             return
         }
         let root = content.superview ?? content
-        let guideFrame = (window.contentLayoutGuide as? NSLayoutGuide)?.layoutFrame
-        print("VIEW TREE \(name): window=\(window.windowNumber), appActive=\(NSApp.isActive), key=\(window.isKeyWindow), main=\(window.isMainWindow), frame=\(window.frame), contentLayoutRect=\(window.contentLayoutRect), contentLayoutGuide=\(String(describing: guideFrame))")
+        print("VIEW TREE \(name): window=\(window.windowNumber), appActive=\(NSApp.isActive), key=\(window.isKeyWindow), main=\(window.isMainWindow), frame=\(window.frame), contentLayoutRect=\(window.contentLayoutRect)")
         // Breadth-first traversal includes titlebar/material siblings before
         // deep SwiftUI content can consume the bounded diagnostic budget.
         var pending: [(view: NSView, depth: Int, path: String)] = [(root, 0, "0")]
