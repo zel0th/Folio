@@ -34,7 +34,7 @@ swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/WindowLifecyc
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/LibrarySplitView.swift Tests/Integration/LibrarySplitRegression.swift \
     -o "$TEST_ROOT/library-split-tests"
-"$TEST_ROOT/library-split-tests"
+FOLIO_SPLIT_DIAGNOSTICS=1 "$TEST_ROOT/library-split-tests"
 
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/ReaderDocumentBuilder.swift Tests/Integration/ReaderRegression.swift \

@@ -54,6 +54,21 @@ final class LibrarySplitController: NSSplitViewController {
     private weak var observedWindow: NSWindow?
     private var notificationGeneration = 0
 
+    private func traceGeometry(_ phase: String) {
+        guard ProcessInfo.processInfo.environment["FOLIO_SPLIT_DIAGNOSTICS"] == "1" else { return }
+        let panes = splitView.arrangedSubviews
+        print("SPLIT \(phase): bounds=\(splitView.bounds), panes=\(panes.map(\.frame)), remembered=\(rememberedSidebarWidth)/\(rememberedInspectorWidth), collapsed=\(sidebarItem.isCollapsed)/\(inspectorItem.isCollapsed)")
+        if panes.count == 3 {
+            print("SPLIT divider limits: 0=[\(splitView.minPossiblePositionOfDivider(at: 0)), \(splitView.maxPossiblePositionOfDivider(at: 0))], 1=[\(splitView.minPossiblePositionOfDivider(at: 1)), \(splitView.maxPossiblePositionOfDivider(at: 1))]")
+        }
+        if phase == "before positions" {
+            print("SPLIT effective holding priorities: \((0..<panes.count).map { splitView.holdingPriorityForSubview(at: $0).rawValue }), arrangesAllSubviews=\(splitView.arrangesAllSubviews)")
+            for (name, host) in [("sidebar", sidebarHost), ("collection", collectionHost), ("inspector", inspectorHost)] {
+                print("SPLIT \(name) autoresizing: translates=\(host.view.translatesAutoresizingMaskIntoConstraints), mask=\(host.view.autoresizingMask.rawValue); horizontal constraints: \(host.view.constraintsAffectingLayout(for: .horizontal))")
+            }
+        }
+    }
+
     init() { super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -156,9 +171,12 @@ final class LibrarySplitController: NSSplitViewController {
             // Divider indices belong to arrangedSubviews, not all subviews.
             if self.splitView.arrangedSubviews.count == 3 {
                 let panes = self.splitView.arrangedSubviews
+                self.traceGeometry("before positions")
                 if self.requestedSidebarVisible {
                     self.splitView.setPosition(self.rememberedSidebarWidth, ofDividerAt: 0)
+                    self.traceGeometry("after sidebar setPosition")
                     self.view.layoutSubtreeIfNeeded()
+                    self.traceGeometry("after sidebar layout")
                 }
                 if self.requestedInspectorVisible {
                     // The modern AppKit design may use a zero-width divider
@@ -166,9 +184,11 @@ final class LibrarySplitController: NSSplitViewController {
                     let gap = max(0, panes[2].frame.minX - panes[1].frame.maxX)
                     self.splitView.setPosition(self.splitView.bounds.maxX - self.rememberedInspectorWidth - gap,
                                                ofDividerAt: 1)
+                    self.traceGeometry("after inspector setPosition")
                 }
             }
             self.view.layoutSubtreeIfNeeded()
+            self.traceGeometry("after final layout")
             self.hasInitialGeometry = true
             self.applyingGeometry = false
             self.rememberWidths()

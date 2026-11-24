@@ -2,6 +2,15 @@ import AppKit
 import SwiftUI
 import WebKit
 
+private final class SplitFixtureWindow: NSWindow {
+    // Hosted macOS runners can expose a 1024-point desktop. The controller must
+    // still be tested at the requested wide/narrow sizes, independent of that
+    // desktop's bounds. Only this synthetic fixture can extend offscreen.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 private struct SplitEnvironmentProbe: NSViewRepresentable {
     let observed: (String) -> Void
     func makeNSView(context: Context) -> NSView { NSView() }
@@ -42,7 +51,11 @@ enum LibrarySplitRegression {
         print("GEOMETRY \(context): mainQueueTurns=\(mainQueueTurns), runLoopMode=\(RunLoop.current.currentMode?.rawValue ?? "nil"), windowVisible=\(window.isVisible), attached=\(controller.view.window === window)")
         print("  splitItems=\(controller.splitViewItems.count), subviews=\(split.subviews.count), arrangedSubviews=\(split.arrangedSubviews.count)")
         print("  window=\(window.frame), content=\(String(describing: window.contentView?.frame)), controller=\(controller.view.frame), split=\(split.frame), bounds=\(split.bounds), divider=\(split.dividerThickness)")
+        print("  screen=\(String(describing: window.screen?.frame)), visibleScreen=\(String(describing: window.screen?.visibleFrame))")
         print("  remembered sidebar=\(controller.rememberedSidebarWidth), inspector=\(controller.rememberedInspectorWidth), invalidated=\(controller.isInvalidated)")
+        for index in 0..<max(0, split.arrangedSubviews.count - 1) {
+            print("  divider[\(index)] minPossible=\(split.minPossiblePositionOfDivider(at: index)), maxPossible=\(split.maxPossiblePositionOfDivider(at: index))")
+        }
         for (index, item) in controller.splitViewItems.enumerated() {
             let view = item.viewController.view
             print("  item[\(index)] collapsed=\(item.isCollapsed), min=\(item.minimumThickness), max=\(item.maximumThickness), frame=\(view.frame), ambiguous=\(view.hasAmbiguousLayout), hidden=\(view.isHidden)")
@@ -85,7 +98,7 @@ enum LibrarySplitRegression {
         }
         NSApplication.shared.setActivationPolicy(.accessory)
         let controller = LibrarySplitController()
-        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1320, height: 840),
+        let window = SplitFixtureWindow(contentRect: NSRect(x: 80, y: 80, width: 1320, height: 840),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -153,13 +166,28 @@ enum LibrarySplitRegression {
         // A native sidebar may wrap its hosting view in an inset material view.
         // Divider positions and user-resized widths belong to arranged columns,
         // not the potentially inset NSHostingView inside those columns.
-        expect(abs(columnWidth(controller, 0) - 255) < 2, "initial sidebar column width (expected 255)")
-        expect(abs(columnWidth(controller, 2) - 320) < 2, "initial inspector column width (expected 320)")
+        let initialSidebarWidth = columnWidth(controller, 0)
+        let initialInspectorWidth = columnWidth(controller, 2)
+        if abs(initialSidebarWidth - 255) >= 2 || abs(initialInspectorWidth - 320) >= 2 {
+            // Keep the original failing measurements. A direct public-API drag
+            // provides evidence about constraint negotiation, but must never
+            // make an incorrect initial layout pass its assertions.
+            print("INITIAL SIZE FAILURE: sidebar=\(initialSidebarWidth) expected 255, inspector=\(initialInspectorWidth) expected 320; probing manual drag")
+            controller.splitView.setPosition(302, ofDividerAt: 0)
+            dumpGeometry("immediately after direct sidebar drag to 302")
+            let panes = controller.splitView.arrangedSubviews
+            let gap = max(0, panes[2].frame.minX - panes[1].frame.maxX)
+            controller.splitView.setPosition(controller.splitView.bounds.maxX - 410 - gap, ofDividerAt: 1)
+            dumpGeometry("immediately after direct inspector drag to 410")
+            settle(window, diagnosticLabel: "manual drag after initial-size failure")
+        }
+        expect(abs(initialSidebarWidth - 255) < 2, "initial sidebar column width (expected 255, actual \(initialSidebarWidth))")
+        expect(abs(initialInspectorWidth - 320) < 2, "initial inspector column width (expected 320, actual \(initialInspectorWidth))")
 
         // SwiftUI may first create this bridge while either column is hidden.
         // Verify those initial bindings before testing normal visible updates.
         let hiddenController = LibrarySplitController()
-        let hiddenWindow = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 760),
+        let hiddenWindow = SplitFixtureWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 760),
                                     styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         hiddenWindow.isReleasedWhenClosed = false
         hiddenWindow.tabbingMode = .disallowed
@@ -192,8 +220,10 @@ enum LibrarySplitRegression {
 
         // Simulate native divider changes. Content replacement must not restore
         // default widths or rebuild the view controllers.
+        let columns = controller.splitView.arrangedSubviews
+        let inspectorDividerGap = max(0, columns[2].frame.minX - columns[1].frame.maxX)
         controller.splitView.setPosition(302, ofDividerAt: 0)
-        controller.splitView.setPosition(controller.splitView.bounds.width - 410 - controller.splitView.dividerThickness, ofDividerAt: 1)
+        controller.splitView.setPosition(controller.splitView.bounds.maxX - 410 - inspectorDividerGap, ofDividerAt: 1)
         settle(window)
         let chosenSidebarWidth = columnWidth(controller, 0)
         let chosenInspectorWidth = columnWidth(controller, 2)
