@@ -161,10 +161,6 @@ enum LibrarySplitRegression {
         expect(originalItems.count == 3 && originalHosts.count == 3, "three stable native columns")
         expect(controller.sidebarHost.sizingOptions.isEmpty && controller.collectionHost.sizingOptions.isEmpty && controller.inspectorHost.sizingOptions.isEmpty,
                "hosting roots never generate content-derived min/max constraints")
-        if #available(macOS 27, *) {
-            expect([controller.sidebarHost, controller.collectionHost, controller.inspectorHost].allSatisfy { $0.safeAreaRegions.isEmpty },
-                   "nested panes leave toolbar and tab safe areas to the outer scene")
-        }
         expect(localeSeen == "de_DE", "environment reaches nested representables across hosting roots")
         expect(abs(controller.splitView.bounds.width - 1320) < 2, "fixture preserves requested 1320-point content width")
         // A native sidebar may wrap its hosting view in an inset material view.

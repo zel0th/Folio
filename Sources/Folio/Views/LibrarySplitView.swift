@@ -84,13 +84,6 @@ final class LibrarySplitController: NSSplitViewController {
         splitView.identifier = NSUserInterfaceItemIdentifier("Folio.library.columns")
         for host in [sidebarHost, collectionHost, inspectorHost] {
             host.sizingOptions = []
-            if #available(macOS 27, *) {
-                // The outer SwiftUI scene already positions this bridge below
-                // its toolbar and tab bar. Nested hosts must use the supplied
-                // pane bounds without adding that protected region a second
-                // time to their scroll content/edge effects.
-                host.safeAreaRegions = []
-            }
         }
         sidebarHost.view.identifier = NSUserInterfaceItemIdentifier("Folio.library.sidebar")
         collectionHost.view.identifier = NSUserInterfaceItemIdentifier("Folio.library.collection")
@@ -137,8 +130,18 @@ final class LibrarySplitController: NSSplitViewController {
         guard !isInvalidated else { return }
         _ = view
         sidebarHost.rootView = AnyView(sidebar.environment(\.self, environment))
-        collectionHost.rootView = AnyView(collection.environment(\.self, environment))
-        inspectorHost.rootView = AnyView(inspector.environment(\.self, environment))
+        if #available(macOS 27, *) {
+            // The surrounding scene already draws its toolbar and tab-bar
+            // backing. Avoid a second opaque top scroll-edge mask inside the
+            // hosted collection and inspector panes.
+            collectionHost.rootView = AnyView(collection.environment(\.self, environment)
+                .scrollEdgeEffectHidden(true, for: .top))
+            inspectorHost.rootView = AnyView(inspector.environment(\.self, environment)
+                .scrollEdgeEffectHidden(true, for: .top))
+        } else {
+            collectionHost.rootView = AnyView(collection.environment(\.self, environment))
+            inspectorHost.rootView = AnyView(inspector.environment(\.self, environment))
+        }
         let visibilityChanged = requestedSidebarVisible != sidebarVisible || requestedInspectorVisible != inspectorVisible
         if visibilityChanged { capturePaneWidths(dividerIndex: nil) }
         requestedSidebarVisible = sidebarVisible
