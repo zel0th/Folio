@@ -11,9 +11,18 @@ private struct LayoutRegressionApp: App {
     @StateObject private var driver: LayoutRegressionDriver
 
     init() {
+        setbuf(stdout, nil)
+        print("START layout regression: initializing SwiftUI App, bundle=\(Bundle.main.bundleIdentifier ?? "none")")
+        // Install before fixture setup or creation of the first scene. A test
+        // with no first window must fail as reliably as a later layout hang.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 90) {
+            fputs("FAIL layout regression: 90-second startup/layout watchdog expired\n", stderr)
+            exit(2)
+        }
         do {
             let driver = try LayoutRegressionDriver()
             _driver = StateObject(wrappedValue: driver)
+            print("START layout regression: fixture driver initialized")
         } catch {
             fputs("FAIL layout setup: \(error)\n", stderr)
             exit(1)
@@ -31,7 +40,14 @@ private struct LayoutRegressionApp: App {
 @MainActor
 private final class LayoutRegressionDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
+        print("START layout regression: applicationWillFinishLaunching, activationPolicy=\(NSApp.activationPolicy().rawValue)")
+        // This disposable test app is launched directly by the runner rather
+        // than by Launch Services. Give its real SwiftUI windows normal status.
+        NSApp.setActivationPolicy(.regular)
         NSWindow.allowsAutomaticWindowTabbing = true
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        print("START layout regression: applicationDidFinishLaunching, windows=\(NSApp.windows.count)")
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
@@ -139,6 +155,7 @@ private final class LayoutRegressionDriver: ObservableObject {
 
     func attach(window: NSWindow, index: Int) {
         guard windows[index] !== window else { return }
+        print("START layout regression: attached window \(index)")
         windows[index] = window
         window.isReleasedWhenClosed = false
         FolioWindowLifecycle.install(on: window) { true }
@@ -147,11 +164,7 @@ private final class LayoutRegressionDriver: ObservableObject {
     func start(openWindow: @escaping (Int) -> Void) {
         guard !started else { return }
         started = true
-        // A stalled main-thread layout must fail CI instead of hanging forever.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 90) {
-            fputs("FAIL layout regression: 90-second watchdog expired\n", stderr)
-            exit(2)
-        }
+        print("START layout regression: first scene appeared; starting scenarios")
         Task { @MainActor in
             do { try await run(openWindow: openWindow) }
             catch { finish(success: false, message: "\(error)") }
