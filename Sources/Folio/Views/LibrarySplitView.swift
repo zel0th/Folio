@@ -215,6 +215,7 @@ final class LibrarySplitController: NSSplitViewController {
         if dividerIndex == nil || dividerIndex == 0,
            !sidebarItem.isCollapsed, sidebarHost.view.frame.width >= 210,
            let constraint = sidebarWidthConstraint,
+           constraint.isActive,
            abs(panes[0].frame.width - constraint.constant) > 0.5 {
             pendingSidebarWidth = panes[0].frame.width
             rememberedSidebarWidth = panes[0].frame.width
@@ -222,6 +223,7 @@ final class LibrarySplitController: NSSplitViewController {
         if dividerIndex == nil || dividerIndex == 1,
            !inspectorItem.isCollapsed, inspectorHost.view.frame.width >= 255,
            let constraint = inspectorWidthConstraint,
+           constraint.isActive,
            abs(panes[2].frame.width - constraint.constant) > 0.5 {
             pendingInspectorWidth = panes[2].frame.width
             rememberedInspectorWidth = panes[2].frame.width

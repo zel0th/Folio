@@ -12,7 +12,8 @@ private struct LayoutRegressionApp: App {
 
     init() {
         do {
-            _driver = StateObject(wrappedValue: try LayoutRegressionDriver())
+            let driver = try LayoutRegressionDriver()
+            _driver = StateObject(wrappedValue: driver)
         } catch {
             fputs("FAIL layout setup: \(error)\n", stderr)
             exit(1)
@@ -204,7 +205,9 @@ private final class LayoutRegressionDriver: ObservableObject {
         try require(library.tabbedWindows?.count == 3, "Native test tab group does not contain three windows")
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
             guard let window = note.object as? NSWindow else { return }
-            self?.closedWindows.insert(ObjectIdentifier(window))
+            MainActor.assumeIsolated {
+                _ = self?.closedWindows.insert(ObjectIdentifier(window))
+            }
         }
 
         for cycle in 0..<18 {

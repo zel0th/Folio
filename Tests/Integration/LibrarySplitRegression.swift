@@ -276,12 +276,30 @@ enum LibrarySplitRegression {
         // asynchronously, outside the AppKit layout callback.
         update(30)
         settle(window)
+        let widthBeforeNativeCollapse = columnWidth(controller, 2)
         let eventsBeforeNativeCollapse = visibilityEvents.count
         controller.inspectorItem.isCollapsed = true
         expect(visibilityEvents.count == eventsBeforeNativeCollapse,
                "native collapse does not mutate the owner synchronously during layout")
         settle(window)
         expect(visibilityEvents.last?.1 == false, "native collapse updates the owner binding")
+
+        // Expanding from the native divider/menu may first give the pane its
+        // minimum width. That intermediate layout must not replace the user's
+        // saved width before the preference constraint is re-enabled.
+        let eventsBeforeNativeExpand = visibilityEvents.count
+        controller.inspectorItem.isCollapsed = false
+        expect(visibilityEvents.count == eventsBeforeNativeExpand,
+               "native expansion does not mutate the owner synchronously during layout")
+        settle(window)
+        expect(!controller.inspectorItem.isCollapsed
+               && visibilityEvents.count > eventsBeforeNativeExpand && visibilityEvents.last?.1 == true,
+               "native expansion updates the owner binding to visible")
+        expect(abs(columnWidth(controller, 2) - widthBeforeNativeCollapse) < 2,
+               "native expansion restores the user's inspector width")
+        expect(controller.splitViewItems.map(ObjectIdentifier.init) == originalItems
+               && controller.children.map(ObjectIdentifier.init) == originalHosts,
+               "native collapse and expansion preserve pane and controller identities")
 
         // A queued visibility update must not mutate layout after the window is
         // closing, even if SwiftUI delivers a final representable update.
