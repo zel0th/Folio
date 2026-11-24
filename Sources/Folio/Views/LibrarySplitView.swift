@@ -84,6 +84,13 @@ final class LibrarySplitController: NSSplitViewController {
         splitView.identifier = NSUserInterfaceItemIdentifier("Folio.library.columns")
         for host in [sidebarHost, collectionHost, inspectorHost] {
             host.sizingOptions = []
+            if #available(macOS 27, *) {
+                // The outer SwiftUI scene already positions this bridge below
+                // its toolbar and tab bar. Nested hosts must use the supplied
+                // pane bounds without adding that protected region a second
+                // time to their scroll content/edge effects.
+                host.safeAreaRegions = []
+            }
         }
         sidebarHost.view.identifier = NSUserInterfaceItemIdentifier("Folio.library.sidebar")
         collectionHost.view.identifier = NSUserInterfaceItemIdentifier("Folio.library.collection")
