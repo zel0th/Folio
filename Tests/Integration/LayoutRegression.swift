@@ -1,6 +1,8 @@
 import AppKit
+import Darwin
 import SwiftUI
 import FolioCore
+import Darwin
 
 /// Exercises the actual application views in SwiftUI-created windows. This
 /// intentionally runs a display cycle between mutations: model-only tests do
@@ -238,6 +240,16 @@ private final class LayoutRegressionDriver: ObservableObject {
             }
         }
 
+        // Capture one stable library window in each appearance before the
+        // resize/navigation stress sequence starts. Keep both images comparable.
+        library.makeKeyAndOrderFront(nil)
+        library.setContentSize(NSSize(width: 1000, height: 680))
+        for darkAppearance in [false, true] {
+            dark = darkAppearance
+            try await settle(250)
+            try await captureContent(of: library, name: darkAppearance ? "library-dark" : "library-light")
+        }
+
         for cycle in 0..<18 {
             let index = cycle % stores.count
             let store = stores[index]
@@ -253,7 +265,6 @@ private final class LayoutRegressionDriver: ObservableObject {
             store.query = ""
             store.selection = expanded[cycle % expanded.count].id
             try await settle()
-            if cycle < 2 { try captureContent(of: window, name: dark ? "library-dark" : "library-light") }
 
             let bookURL = expanded[cycle % expanded.count].id
             store.openDocument(BookOpenRequest(url: bookURL, mode: "metadata"))
@@ -304,17 +315,48 @@ private final class LayoutRegressionDriver: ObservableObject {
             .map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
     }
 
-    private func captureContent(of window: NSWindow, name: String) throws {
-        // Render only the test application's own view hierarchy, not the
-        // desktop or another application's pixels. Used for layout review.
-        guard let view = window.contentView,
-              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        guard let png = bitmap.representation(using: .png, properties: [:]) else { return }
+    private func captureContent(of window: NSWindow, name: String) async throws {
+        // cacheDisplay misses SwiftUI's compositor-owned layers. Capture only
+        // this fixture window by its Window Server ID, never the full desktop.
+        try require(window.isVisible && window.windowNumber > 0, "Snapshot fixture window is not visible")
         let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent("build/LayoutSnapshots", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try png.write(to: directory.appendingPathComponent(name + ".png"))
+        let destination = directory.appendingPathComponent(name + ".png")
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let process = Process()
+        let errors = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(window.windowNumber), destination.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = errors
+        try process.run()
+        let deadline = Date().addingTimeInterval(10)
+        while process.isRunning && Date() < deadline {
+            // Yield the main actor so AppKit/SwiftUI can finish compositing
+            // while screencapture requests pixels from the Window Server.
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        if process.isRunning {
+            process.terminate()
+            for _ in 0..<20 {
+                if !process.isRunning { break }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+            throw FolioError.message("Window snapshot \(name) exceeded its 10-second timeout")
+        }
+        let detail = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        try require(process.terminationStatus == 0, "Window snapshot \(name) failed: \(detail)")
+        let data = try Data(contentsOf: destination)
+        guard let bitmap = NSBitmapImageRep(data: data), bitmap.pixelsWide > 200, bitmap.pixelsHigh > 200 else {
+            throw FolioError.message("Window snapshot \(name) did not produce a usable PNG")
+        }
+        print("PASS layout snapshot: \(name), \(bitmap.pixelsWide)×\(bitmap.pixelsHigh), fixture window \(window.windowNumber)")
     }
 
     private func finish(success: Bool, message: String) -> Never {
