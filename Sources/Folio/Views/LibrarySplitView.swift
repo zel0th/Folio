@@ -84,22 +84,24 @@ final class LibrarySplitController: NSSplitViewController {
         collectionHost.view.identifier = NSUserInterfaceItemIdentifier("Folio.library.collection")
         inspectorHost.view.identifier = NSUserInterfaceItemIdentifier("Folio.library.inspector")
 
-        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarHost)
+        sidebarItem = NSSplitViewItem(sidebarWithViewController:
+            LibraryPaneController(host: sidebarHost, initialWidth: rememberedSidebarWidth))
         sidebarItem.minimumThickness = 210
         sidebarItem.maximumThickness = 420
         sidebarItem.canCollapse = true
         sidebarItem.canCollapseFromWindowResize = false
         sidebarItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         // Keep pane holding priorities below AppKit's divider-drag priorities.
-        // .defaultHigh (750) pins the initial width and defeats setPosition.
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(200)
 
-        collectionItem = NSSplitViewItem(viewController: collectionHost)
+        collectionItem = NSSplitViewItem(viewController:
+            LibraryPaneController(host: collectionHost, initialWidth: 745))
         collectionItem.minimumThickness = 280
         collectionItem.canCollapse = false
         collectionItem.holdingPriority = NSLayoutConstraint.Priority(199)
 
-        inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorHost)
+        inspectorItem = NSSplitViewItem(inspectorWithViewController:
+            LibraryPaneController(host: inspectorHost, initialWidth: rememberedInspectorWidth))
         inspectorItem.minimumThickness = 255
         inspectorItem.maximumThickness = 720
         inspectorItem.canCollapse = true
@@ -242,5 +244,32 @@ final class LibrarySplitController: NSSplitViewController {
     deinit {
         if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+    }
+}
+
+/// Present a plain AppKit pane to NSSplitViewController so its sizing stays
+/// independent of SwiftUI hosting. The outer view owns its geometry; the host
+/// follows that frame without supplying split size constraints when its SwiftUI
+/// contents change.
+@MainActor
+private final class LibraryPaneController: NSViewController {
+    private let host: NSHostingController<AnyView>
+    private let initialWidth: CGFloat
+
+    init(host: NSHostingController<AnyView>, initialWidth: CGFloat) {
+        self.host = host
+        self.initialWidth = initialWidth
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func loadView() {
+        let pane = NSView(frame: NSRect(x: 0, y: 0, width: initialWidth, height: 800))
+        addChild(host)
+        host.view.frame = pane.bounds
+        host.view.autoresizingMask = [.width, .height]
+        pane.addSubview(host.view)
+        view = pane
     }
 }
