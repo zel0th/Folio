@@ -16,8 +16,7 @@ struct LibraryView: View {
     private var listAuthors: [LibraryAuthorNode] { LibraryTree.authors(store.filteredBooks, includeCoauthors: false) }
 
     var body: some View {
-        LibrarySplitView(sidebarVisible: $sidebarVisible, inspectorVisible: $inspectorVisible,
-                         sidebar: AnyView(sidebar), collection: AnyView(collection), inspector: AnyView(inspector))
+        libraryColumns
         .searchable(text: $store.query, placement: .toolbar, prompt: L("Название, автор или цикл"))
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -47,6 +46,19 @@ struct LibraryView: View {
         .alert(L("Не удалось выполнить действие"), isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button(L("Понятно"), role: .cancel) { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
+    }
+
+    @ViewBuilder private var libraryColumns: some View {
+        let columns = LibrarySplitView(sidebarVisible: $sidebarVisible, inspectorVisible: $inspectorVisible,
+                                       sidebar: AnyView(sidebar), collection: AnyView(collection), inspector: AnyView(inspector))
+        if #available(macOS 27, *) {
+            // NSSplitViewController owns the native titlebar backing on macOS
+            // 27. Give it the full top region so that backing stays behind the
+            // toolbar; its child hosts retain their normal content safe areas.
+            columns.ignoresSafeArea(.container, edges: .top)
+        } else {
+            columns
+        }
     }
 
     private var sidebar: some View {
