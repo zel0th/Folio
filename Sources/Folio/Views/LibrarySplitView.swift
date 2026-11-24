@@ -96,7 +96,9 @@ final class LibrarySplitController: NSSplitViewController {
         addSplitViewItem(inspectorItem)
         resizeObserver = NotificationCenter.default.addObserver(
             forName: NSSplitView.didResizeSubviewsNotification, object: splitView, queue: .main
-        ) { [weak self] _ in self?.didResize() }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.didResize() }
+        }
     }
 
     func update(sidebar: AnyView, collection: AnyView, inspector: AnyView,
@@ -131,7 +133,9 @@ final class LibrarySplitController: NSSplitViewController {
         observedWindow = window
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { [weak self] _ in self?.invalidate() }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.invalidate() }
+        }
     }
 
     private func scheduleGeometry() {
@@ -146,7 +150,9 @@ final class LibrarySplitController: NSSplitViewController {
             self.sidebarItem.isCollapsed = !self.requestedSidebarVisible
             self.inspectorItem.isCollapsed = !self.requestedInspectorVisible
             self.view.layoutSubtreeIfNeeded()
-            if self.splitView.subviews.count == 3 {
+            // AppKit may add decoration/material subviews alongside the panes.
+            // Divider indices belong to arrangedSubviews, not all subviews.
+            if self.splitView.arrangedSubviews.count == 3 {
                 if self.requestedSidebarVisible {
                     self.splitView.setPosition(self.rememberedSidebarWidth, ofDividerAt: 0)
                 }

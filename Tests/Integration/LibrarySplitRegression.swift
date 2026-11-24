@@ -26,17 +26,44 @@ private struct SplitWebContent: NSViewRepresentable {
 @MainActor
 enum LibrarySplitRegression {
     static var assertions = 0
+    static var mainQueueTurns = 0
+    static weak var diagnosticController: LibrarySplitController?
+    static weak var diagnosticWindow: NSWindow?
+
+    static func dumpGeometry(_ context: String) {
+        guard let controller = diagnosticController, let window = diagnosticWindow else { return }
+        let split = controller.splitView
+        print("GEOMETRY \(context): mainQueueTurns=\(mainQueueTurns), runLoopMode=\(RunLoop.current.currentMode?.rawValue ?? "nil"), windowVisible=\(window.isVisible), attached=\(controller.view.window === window)")
+        print("  splitItems=\(controller.splitViewItems.count), subviews=\(split.subviews.count), arrangedSubviews=\(split.arrangedSubviews.count)")
+        print("  window=\(window.frame), content=\(String(describing: window.contentView?.frame)), controller=\(controller.view.frame), split=\(split.frame), bounds=\(split.bounds), divider=\(split.dividerThickness)")
+        print("  remembered sidebar=\(controller.rememberedSidebarWidth), inspector=\(controller.rememberedInspectorWidth), invalidated=\(controller.isInvalidated)")
+        for (index, item) in controller.splitViewItems.enumerated() {
+            let view = item.viewController.view
+            print("  item[\(index)] collapsed=\(item.isCollapsed), min=\(item.minimumThickness), max=\(item.maximumThickness), frame=\(view.frame), ambiguous=\(view.hasAmbiguousLayout), hidden=\(view.isHidden)")
+        }
+        for (index, view) in split.subviews.enumerated() {
+            print("  subview[\(index)] \(view.identifier?.rawValue ?? String(describing: type(of: view))) frame=\(view.frame), hidden=\(view.isHidden)")
+        }
+    }
+
     static func expect(_ value: @autoclosure () -> Bool, _ label: String) {
         assertions += 1
-        guard value() else { fatalError("FAIL library split: \(label)") }
+        guard value() else {
+            dumpGeometry("failure: " + label)
+            fatalError("FAIL library split: \(label)")
+        }
     }
     static func pump(_ seconds: TimeInterval = 0.05) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
-    static func settle(_ window: NSWindow) {
+    static func settle(_ window: NSWindow, diagnosticLabel: String? = nil) {
+        DispatchQueue.main.async { mainQueueTurns += 1 }
+        if let diagnosticLabel { dumpGeometry(diagnosticLabel + " before first run-loop turn") }
         pump()
+        if let diagnosticLabel { dumpGeometry(diagnosticLabel + " after first run-loop turn") }
         window.contentView?.layoutSubtreeIfNeeded()
         pump()
+        if let diagnosticLabel { dumpGeometry(diagnosticLabel + " after explicit layout and second run-loop turn") }
     }
 
     static func main() {
@@ -56,6 +83,9 @@ enum LibrarySplitRegression {
         window.contentMinSize = NSSize(width: 1000, height: 660)
         window.contentViewController = controller
         window.orderFrontRegardless()
+        diagnosticController = controller
+        diagnosticWindow = window
+        dumpGeometry("window shown before first content update")
         defer { controller.invalidate(); window.close() }
 
         var localeSeen = ""
@@ -99,15 +129,15 @@ enum LibrarySplitRegression {
         }
 
         update(0)
-        settle(window)
+        settle(window, diagnosticLabel: "initial visible columns")
         let originalItems = controller.splitViewItems.map(ObjectIdentifier.init)
         let originalHosts = controller.children.map(ObjectIdentifier.init)
         expect(originalItems.count == 3 && originalHosts.count == 3, "three stable native columns")
         expect(controller.sidebarHost.sizingOptions.isEmpty && controller.collectionHost.sizingOptions.isEmpty && controller.inspectorHost.sizingOptions.isEmpty,
                "hosting roots never generate content-derived min/max constraints")
         expect(localeSeen == "de_DE", "environment reaches nested representables across hosting roots")
-        expect(abs(controller.sidebarHost.view.frame.width - 255) < 2, "initial sidebar width")
-        expect(abs(controller.inspectorHost.view.frame.width - 320) < 2, "initial inspector width")
+        expect(abs(controller.sidebarHost.view.frame.width - 255) < 2, "initial sidebar width (expected 255)")
+        expect(abs(controller.inspectorHost.view.frame.width - 320) < 2, "initial inspector width (expected 320)")
 
         // SwiftUI may first create this bridge while either column is hidden.
         // Verify those initial bindings before testing normal visible updates.
@@ -121,7 +151,9 @@ enum LibrarySplitRegression {
                                 sidebarVisible: false, inspectorVisible: false)
         hiddenWindow.contentViewController = hiddenController
         hiddenWindow.orderFrontRegardless()
-        settle(hiddenWindow)
+        diagnosticController = hiddenController
+        diagnosticWindow = hiddenWindow
+        settle(hiddenWindow, diagnosticLabel: "initial hidden columns")
         expect(hiddenController.sidebarItem.isCollapsed && hiddenController.inspectorItem.isCollapsed,
                "initial hidden bindings collapse both columns")
         expect(abs(hiddenController.collectionHost.view.frame.width - hiddenController.splitView.bounds.width) <= 2,
@@ -137,6 +169,8 @@ enum LibrarySplitRegression {
                "initially hidden columns restore their default widths")
         hiddenController.invalidate()
         hiddenWindow.close()
+        diagnosticController = controller
+        diagnosticWindow = window
 
         // Simulate native divider changes. Content replacement must not restore
         // default widths or rebuild the view controllers.
