@@ -114,8 +114,29 @@ enum ReaderWebKitRegression {
         eventually("image error event has completed") {
             (evaluate("return document.images[0].complete", in: webView, frame: firstFrame) as? Bool) == true
         }
-        expect((evaluate("return document.querySelector('script') !== null && document.querySelector('img[onerror]') !== null", in: webView, frame: firstFrame) as? Bool) == true,
-               "script and event-handler fixtures are present in the actual chapter")
+        let diagnostics = evaluate("""
+            return JSON.stringify({
+                title: document.querySelector('h1')?.textContent,
+                scripts: document.scripts.length,
+                imgs: document.images.length,
+                attrs: Array.from(document.images, image => image.getAttribute('onerror')),
+                marker: document.documentElement.getAttribute('data-book-code'),
+                html: document.body.innerHTML.slice(0, 700)
+            })
+            """, in: webView, frame: firstFrame)
+        print("Reader chapter DOM: \(diagnostics ?? "unavailable")")
+        // Disabling content JavaScript may discard executable nodes or handler
+        // attributes during parsing. Prove the payload was supplied using the
+        // actual loaded wrapper, then assert its effects never reached the DOM.
+        guard let loadedChapter = firstFrame.request.url, loadedChapter.isFileURL else {
+            fatalError("Reader probe did not identify a loaded chapter file")
+        }
+        let loadedHTML = try String(contentsOf: loadedChapter, encoding: .utf8)
+        expect(loadedHTML.contains("<script>document.documentElement.setAttribute('data-book-code', 'ran');</script>") &&
+               loadedHTML.contains("onerror=\"document.documentElement.setAttribute('data-book-code', 'ran')\""),
+               "script and event-handler fixtures are supplied to the actual loaded chapter")
+        expect((evaluate("return document.querySelector('h1')?.textContent === 'First chapter'", in: webView, frame: firstFrame) as? Bool) == true,
+               "script-blocking assertion inspects the correct rendered chapter")
         expect((evaluate("return document.documentElement.getAttribute('data-book-code') === null", in: webView, frame: firstFrame) as? Bool) == true,
                "book scripts and event handlers never execute")
 
