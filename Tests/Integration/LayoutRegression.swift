@@ -1,0 +1,298 @@
+import AppKit
+import SwiftUI
+import FolioCore
+
+/// Exercises the actual application views in SwiftUI-created windows. This
+/// intentionally runs a display cycle between mutations: model-only tests do
+/// not exercise NSHostingView's min/max-size negotiation with AppKit.
+@main
+private struct LayoutRegressionApp: App {
+    @NSApplicationDelegateAdaptor(LayoutRegressionDelegate.self) private var delegate
+    @StateObject private var driver: LayoutRegressionDriver
+
+    init() {
+        do {
+            _driver = StateObject(wrappedValue: try LayoutRegressionDriver())
+        } catch {
+            fputs("FAIL layout setup: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup("Folio layout regression", id: "layout", for: Int.self) { index in
+            LayoutRegressionRoot(driver: driver, index: index.wrappedValue ?? 0)
+        }
+        .defaultSize(width: 1260, height: 820)
+    }
+}
+
+@MainActor
+private final class LayoutRegressionDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+private struct LayoutRegressionRoot: View {
+    @ObservedObject var driver: LayoutRegressionDriver
+    let index: Int
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        LayoutRegressionScene(store: driver.stores[index])
+            .environmentObject(AppPreferences.shared)
+            .environment(\.locale, Locale(identifier: "ru"))
+            .preferredColorScheme(driver.dark ? .dark : .light)
+            .tint(.orange)
+            .frame(minWidth: 1000, minHeight: 660)
+            .background(LayoutWindowCapture(driver: driver, index: index))
+            .onAppear {
+                if index == 0 { driver.start { value in openWindow(id: "layout", value: value) } }
+            }
+    }
+}
+
+private struct LayoutRegressionScene: View {
+    @ObservedObject var store: LibraryStore
+    var body: some View {
+        Group {
+            if let editor = store.editor {
+                EditorWorkspace(editor: editor).navigationTitle(editor.metadata.title)
+            } else {
+                LibraryView()
+            }
+        }
+        .environmentObject(store)
+    }
+}
+
+private struct LayoutWindowCapture: NSViewRepresentable {
+    let driver: LayoutRegressionDriver
+    let index: Int
+    func makeNSView(context: Context) -> CaptureView { CaptureView(driver: driver, index: index) }
+    func updateNSView(_ nsView: CaptureView, context: Context) {}
+
+    final class CaptureView: NSView {
+        weak var driver: LayoutRegressionDriver?
+        let index: Int
+        init(driver: LayoutRegressionDriver, index: Int) {
+            self.driver = driver
+            self.index = index
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            DispatchQueue.main.async { [weak driver] in driver?.attach(window: window, index: self.index) }
+        }
+    }
+}
+
+@MainActor
+private final class LayoutRegressionDriver: ObservableObject {
+    @Published var dark = false
+    let stores: [LibraryStore]
+    private let root: URL
+    private let booksDirectory: URL
+    private let originalBooks: [String: Data]
+    private var windows: [Int: NSWindow] = [:]
+    private var started = false
+    private var steps = 0
+    private var closedWindows = Set<ObjectIdentifier>()
+    private var previewRoots = Set<URL>()
+    private var closeObserver: NSObjectProtocol?
+
+    init() throws {
+        setbuf(stdout, nil)
+        let manager = FileManager.default
+        guard CommandLine.arguments.count > 1 else {
+            throw FolioError.message("Pass the generated EPUB fixture directory to layout-tests.")
+        }
+        root = manager.temporaryDirectory.appendingPathComponent("Folio-Layout-\(UUID().uuidString)", isDirectory: true)
+        booksDirectory = root.appendingPathComponent("Books", isDirectory: true)
+        try manager.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
+        let fixtureDirectory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let fixtures = try manager.contentsOfDirectory(at: fixtureDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "epub" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard fixtures.count >= 2 else { throw FolioError.message("Layout regression needs at least two EPUB fixtures.") }
+        for fixture in fixtures { try manager.copyItem(at: fixture, to: booksDirectory.appendingPathComponent(fixture.lastPathComponent)) }
+        originalBooks = try Self.snapshot(booksDirectory)
+        setenv("FOLIO_LIBRARY", booksDirectory.path, 1)
+        setenv("FOLIO_DATA_DIRECTORY", root.appendingPathComponent("Data", isDirectory: true).path, 1)
+        // Scripts/test.sh isolates preferences before this process starts.
+        // Changing CFFIXED_USER_HOME here would be too late if AppKit has
+        // already initialized its defaults domain while creating the App.
+        // These overrides are volatile. No AppPreferences property is written;
+        // the real reader selects continuous mode without changing user defaults.
+        UserDefaults.standard.setVolatileDomain([
+            "folio.language": "ru", "folio.appearance": "auto",
+            "folio.readerLayout": "continuous", "folio.syntaxTheme": "auto",
+            "excludedBookPaths": [String](), "ApplePersistenceIgnoreState": true,
+            "NSQuitAlwaysKeepsWindows": false, "NSShouldRestoreWindows": false,
+        ], forName: UserDefaults.argumentDomain)
+        stores = (0..<3).map { _ in LibraryStore(loadLibrary: false) }
+    }
+
+    func attach(window: NSWindow, index: Int) {
+        guard windows[index] !== window else { return }
+        windows[index] = window
+        window.isReleasedWhenClosed = false
+        FolioWindowLifecycle.install(on: window) { true }
+    }
+
+    func start(openWindow: @escaping (Int) -> Void) {
+        guard !started else { return }
+        started = true
+        // A stalled main-thread layout must fail CI instead of hanging forever.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 90) {
+            fputs("FAIL layout regression: 90-second watchdog expired\n", stderr)
+            exit(2)
+        }
+        Task { @MainActor in
+            do { try await run(openWindow: openWindow) }
+            catch { finish(success: false, message: "\(error)") }
+        }
+    }
+
+    private func settle(_ milliseconds: UInt64 = 110) async throws {
+        try await Task.sleep(nanoseconds: milliseconds * 1_000_000)
+        for window in windows.values where window.isVisible {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        steps += 1
+    }
+
+    private func require(_ condition: @autoclosure () -> Bool, _ description: String) throws {
+        guard condition() else { throw FolioError.message(description) }
+    }
+
+    private func run(openWindow: @escaping (Int) -> Void) async throws {
+        let catalog = await LibraryCatalogCache.shared.scan(booksDirectory)
+        try require(catalog.failures.isEmpty && catalog.books.count == originalBooks.count, "Fixture catalog did not load")
+        let expanded = catalog.books.enumerated().map { index, book -> BookItem in
+            var metadata = book.metadata
+            if index == 0 {
+                metadata.title = String(repeating: "Длинное название книги — ", count: 16)
+                metadata.authors = ["Автор с очень длинным именем и фамилией", "Второй автор"]
+                metadata.series = String(repeating: "Название цикла ", count: 10)
+                metadata.description = String(repeating: "Длинное описание для проверки изменения размеров инспектора. ", count: 120)
+                metadata.subjects = [String(repeating: "Жанр ", count: 24)]
+            }
+            return BookItem(id: book.id, metadata: metadata, coverData: book.coverData, fileSize: book.fileSize)
+        }
+        for store in stores { store.books = expanded; store.selection = expanded.first?.id }
+        openWindow(1)
+        openWindow(2)
+        for _ in 0..<80 {
+            if windows.count == 3 { break }
+            try await settle(50)
+        }
+        try require(windows.count == 3, "SwiftUI did not create all three test windows")
+        guard let library = windows[0], let middle = windows[1], let last = windows[2] else {
+            throw FolioError.message("Captured native windows missing")
+        }
+        // Explicit grouping is fixture setup only; production never inserts tabs
+        // while a window closes or a SwiftUI view leaves the window hierarchy.
+        for window in [middle, last] where !(library.tabbedWindows ?? []).contains(where: { $0 === window }) {
+            library.addTabbedWindow(window, ordered: .above)
+        }
+        try await settle()
+        try require(library.tabbedWindows?.count == 3, "Native test tab group does not contain three windows")
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            self?.closedWindows.insert(ObjectIdentifier(window))
+        }
+
+        for cycle in 0..<18 {
+            let index = cycle % stores.count
+            let store = stores[index]
+            guard let window = windows[index] else { throw FolioError.message("Test window disappeared") }
+            window.makeKeyAndOrderFront(nil)
+            let width: CGFloat = [1000, 1120, 1500, 1880, 1260, 1040][cycle % 6]
+            let height: CGFloat = cycle % 2 == 0 ? 680 : 940
+            window.setContentSize(NSSize(width: width, height: height))
+            dark = cycle % 2 != 0
+            store.query = cycle % 3 == 0 ? "no matching title" : ""
+            store.selection = cycle % 2 == 0 ? nil : expanded[cycle % expanded.count].id
+            try await settle()
+            store.query = ""
+            store.selection = expanded[cycle % expanded.count].id
+            try await settle()
+            if cycle < 2 { try captureContent(of: window, name: dark ? "library-dark" : "library-light") }
+
+            let bookURL = expanded[cycle % expanded.count].id
+            store.openDocument(BookOpenRequest(url: bookURL, mode: "metadata"))
+            try require(store.errorMessage == nil && store.editor != nil, "Editor failed to open")
+            guard let editor = store.editor else { throw FolioError.message("Missing editor") }
+            if let previewRoot = editor.previewRootURL { previewRoots.insert(previewRoot) }
+            try await settle()
+            editor.workspaceTab = "content"
+            try await settle()
+            // Actual NSTextView/WKWebView/image branches change within the same
+            // native tab, including the blank/loaded preview transition.
+            for resource in [editor.resources.first(where: { $0.mediaType.hasPrefix("image/") }),
+                             editor.resources.first(where: { $0.mediaType == "text/css" }),
+                             editor.document.readingOrder.first].compactMap({ $0 }) {
+                editor.selectResource(resource.id)
+                try await settle()
+            }
+            editor.readerShowsChapters = cycle % 2 == 0
+            editor.readerFontSize = cycle % 2 == 0 ? 15 : 27
+            editor.workspaceTab = "reader"
+            try await settle(180)
+            editor.workspaceTab = "check"
+            try await settle()
+            try require(editor.errorMessage == nil, "Editor preview produced an error")
+            // No drafts are changed or saved. This mirrors successful navigation
+            // back to the library without presenting a modal close confirmation.
+            store.editor = nil
+            try await settle()
+        }
+
+        library.makeKeyAndOrderFront(nil)
+        middle.performClose(nil)
+        try await settle(160)
+        try require(closedWindows.contains(ObjectIdentifier(middle)), "Middle native tab did not close")
+        try require(library.tabbedWindows?.count == 2, "Middle native tab was not removed")
+        last.performClose(nil)
+        try await settle(160)
+        try require(closedWindows.contains(ObjectIdentifier(last)), "Penultimate native tab did not close")
+        try require((library.tabbedWindows?.count ?? 1) == 1, "Penultimate close did not leave one window")
+        try require(!closedWindows.contains(ObjectIdentifier(library)), "Remaining library closed unexpectedly")
+        let finalBooks = try Self.snapshot(booksDirectory)
+        try require(finalBooks == originalBooks, "Layout work modified an EPUB or created a sidecar")
+        finish(success: true, message: "actual SwiftUI library/editor views, 18 mode/resize/appearance cycles, \(steps) display turns, three native tabs and penultimate close; EPUBs unchanged")
+    }
+
+    private static func snapshot(_ directory: URL) throws -> [String: Data] {
+        try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+    }
+
+    private func captureContent(of window: NSWindow, name: String) throws {
+        // Render only the test application's own view hierarchy, not the
+        // desktop or another application's pixels. Used for layout review.
+        guard let view = window.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            .appendingPathComponent("build/LayoutSnapshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try png.write(to: directory.appendingPathComponent(name + ".png"))
+    }
+
+    private func finish(success: Bool, message: String) -> Never {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        for store in stores { store.editor = nil }
+        for window in windows.values { window.orderOut(nil) }
+        for previewRoot in previewRoots { try? FileManager.default.removeItem(at: previewRoot) }
+        try? FileManager.default.removeItem(at: root)
+        print("\(success ? "PASS" : "FAIL") layout regression: \(message)")
+        exit(success ? 0 : 1)
+    }
+}

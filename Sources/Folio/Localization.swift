@@ -63,6 +63,8 @@ enum FolioLocalization {
     }()
 
     private static let translations = #"""
+Показать боковую панель|Show sidebar|Seitenleiste einblenden|Afficher la barre latérale|Mostrar barra lateral
+Скрыть боковую панель|Hide sidebar|Seitenleiste ausblenden|Masquer la barre latérale|Ocultar barra lateral
 Режим чтения|Reading layout|Lesemodus|Mode de lecture|Modo de lectura
 По главам|Chapter by chapter|Kapitelweise|Chapitre par chapitre|Por capítulos
 Сплошное полотно|Continuous scroll|Fortlaufendes Scrollen|Défilement continu|Desplazamiento continuo

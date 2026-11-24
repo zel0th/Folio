@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: |
+          sw_vers
           uname -m
           swift --version
           xcodebuild -version
@@ -45,9 +46,52 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+      - name: Save layout screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio-layout-macOS-26
+          path: build/LayoutSnapshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+
+  macos-27-regression:
+    needs: test-and-build
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify macOS 27 environment
+        run: |
+          sw_vers
+          uname -m
+          swift --version
+          xcodebuild -version
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+      - name: Native layout regression on macOS 27
+        run: ./Scripts/test.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: Folio-macOS-arm64
+          path: dist
+      - name: Launch the release binary on macOS 27
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)
+          ditto -x -k "dist/Folio-$VERSION-macOS-arm64.zip" build/release-check
+          python3 Scripts/smoke-app.py --app "build/release-check/Folio-$VERSION/Folio.app"
+      - name: Save layout screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio-layout-macOS-27
+          path: build/LayoutSnapshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
 
   release:
-    needs: test-and-build
+    needs: [test-and-build, macos-27-regression]
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')))
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -8,6 +8,7 @@ struct LibraryView: View {
     @ObservedObject private var preferences = AppPreferences.shared
     @FolioState private var viewStyle = 0
     @FolioState private var inspectorVisible = true
+    @FolioState private var sidebarVisible = true
     @FolioState private var collapsedListGroups: Set<String> = []
     @FolioState private var expandedSidebarGroups: Set<String> = []
 
@@ -15,10 +16,27 @@ struct LibraryView: View {
     private var listAuthors: [LibraryAuthorNode] { LibraryTree.authors(store.filteredBooks, includeCoauthors: false) }
 
     var body: some View {
-        NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 210, ideal: 255, max: 420)
-        } detail: {
-            collection
+        LibrarySplitView(sidebarVisible: $sidebarVisible, inspectorVisible: $inspectorVisible,
+                         sidebar: AnyView(sidebar), collection: AnyView(collection), inspector: AnyView(inspector))
+        .searchable(text: $store.query, placement: .toolbar, prompt: L("Название, автор или цикл"))
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { sidebarVisible.toggle() } label: {
+                    Label(L(sidebarVisible ? "Скрыть боковую панель" : "Показать боковую панель"), systemImage: "sidebar.left")
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: store.importBooks) { Label(L("Добавить EPUB"), systemImage: "plus") }
+                    .help(L("Добавить EPUB в библиотеку (⌘O)")).disabled(store.isBusy)
+                Button(action: store.refresh) { Label(L("Обновить"), systemImage: "arrow.clockwise") }
+                    .help(L("Обновить библиотеку")).disabled(store.isBusy || store.libraryURL == nil)
+                Picker(L("Вид"), selection: $viewStyle) {
+                    Image(systemName: "square.grid.2x2").tag(0).help(L("Обложки"))
+                    Image(systemName: "list.bullet.indent").tag(1).help(L("Дерево книг"))
+                }.pickerStyle(.segmented).frame(width: 76)
+                Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }
+                    .help(L("Показать сведения о книге"))
+            }
         }
         .navigationTitle(L("Библиотека"))
         .tint(.orange)
@@ -32,6 +50,15 @@ struct LibraryView: View {
     }
 
     private var sidebar: some View {
+        VStack(spacing: 0) {
+            sidebarList.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            sidebarFooter
+                .background(Color(nsColor: .windowBackgroundColor))
+        }
+    }
+
+    private var sidebarList: some View {
         List(selection: Binding<LibraryFilter?>(get: { store.filter }, set: { if let value = $0 {
             store.filter = value
             if case .book(let url) = value { store.selection = url }
@@ -61,21 +88,23 @@ struct LibraryView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                Button(action: store.chooseLibrary) {
-                    Label(L(store.libraryURL == nil ? "Выбрать папку" : "Папка библиотеки"), systemImage: "folder")
-                }.buttonStyle(.borderless).disabled(store.isBusy)
-                if store.hasExcludedBooks {
-                    Button(action: store.restoreExcludedBooks) {
-                        Label(L("Восстановить скрытые книги"), systemImage: "eye")
-                    }.buttonStyle(.borderless).font(.caption).disabled(store.isBusy)
-                }
-                if let folder = store.libraryURL {
-                    Text(folder.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(folder.path)
-                }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        }
+    }
+
+    private var sidebarFooter: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: store.chooseLibrary) {
+                Label(L(store.libraryURL == nil ? "Выбрать папку" : "Папка библиотеки"), systemImage: "folder")
+            }.buttonStyle(.borderless).disabled(store.isBusy)
+            if store.hasExcludedBooks {
+                Button(action: store.restoreExcludedBooks) {
+                    Label(L("Восстановить скрытые книги"), systemImage: "eye")
+                }.buttonStyle(.borderless).font(.caption).disabled(store.isBusy)
+            }
+            if let folder = store.libraryURL {
+                Text(folder.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(folder.path)
+            }
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("library-folder-footer")
     }
 
     private func sidebarBook(_ book: BookItem) -> some View {
@@ -97,29 +126,14 @@ struct LibraryView: View {
                 Text("EPUB").fontWeight(.medium)
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
         }
-        .searchable(text: $store.query, placement: .toolbar, prompt: L("Название, автор или цикл"))
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: store.importBooks) { Label(L("Добавить EPUB"), systemImage: "plus") }
-                    .help(L("Добавить EPUB в библиотеку (⌘O)")).disabled(store.isBusy)
-                Button(action: store.refresh) { Label(L("Обновить"), systemImage: "arrow.clockwise") }
-                    .help(L("Обновить библиотеку")).disabled(store.isBusy || store.libraryURL == nil)
-                Picker(L("Вид"), selection: $viewStyle) {
-                    Image(systemName: "square.grid.2x2").tag(0).help(L("Обложки"))
-                    Image(systemName: "list.bullet.indent").tag(1).help(L("Дерево книг"))
-                }.pickerStyle(.segmented).frame(width: 76)
-                Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }
-                    .help(L("Показать сведения о книге"))
-            }
+    }
+
+    @ViewBuilder private var inspector: some View {
+        if let book = store.selectedBook {
+            BookInspector(book: book, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor)
+        } else {
+            ContentUnavailableView(L("Выберите книгу"), systemImage: "book.closed", description: Text(L("Здесь появятся обложка и сведения.")))
         }
-        .inspector(isPresented: $inspectorVisible) {
-            if let book = store.selectedBook {
-                BookInspector(book: book, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor)
-            } else {
-                ContentUnavailableView(L("Выберите книгу"), systemImage: "book.closed", description: Text(L("Здесь появятся обложка и сведения.")))
-            }
-        }
-        .inspectorColumnWidth(min: 255, ideal: 320, max: 720)
     }
 
     @ViewBuilder private var collectionContent: some View {

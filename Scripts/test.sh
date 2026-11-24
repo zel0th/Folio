@@ -32,6 +32,11 @@ swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/WindowLifecyc
 "$TEST_ROOT/window-tests"
 
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/LibrarySplitView.swift Tests/Integration/LibrarySplitRegression.swift \
+    -o "$TEST_ROOT/library-split-tests"
+"$TEST_ROOT/library-split-tests"
+
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/ReaderDocumentBuilder.swift Tests/Integration/ReaderRegression.swift \
     -o "$TEST_ROOT/reader-tests"
 "$TEST_ROOT/reader-tests"
@@ -80,3 +85,26 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" Sources/Folio/LibraryCatalogCache.swift \
     Tests/Integration/LibraryCacheRegression.swift -o "$TEST_ROOT/cache-tests"
 "$TEST_ROOT/cache-tests" "$PROJECT_ROOT/build/Fixtures"
+
+# Exercise the actual application views in native SwiftUI windows. The test
+# supplies its own @main App, so exclude only the normal application entry point.
+LAYOUT_SOURCES=()
+for source in Sources/Folio/*.swift Sources/Folio/Views/*.swift; do
+    if [[ "$source" != "Sources/Folio/FolioApp.swift" ]]; then
+        LAYOUT_SOURCES+=("$source")
+    fi
+done
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    "${LAYOUT_SOURCES[@]}" Tests/Integration/LayoutRegression.swift \
+    -o "$TEST_ROOT/layout-tests"
+
+# Set preference and temporary-file roots before SwiftUI or Foundation starts.
+# The runner copies fixtures again and checks that its EPUBs remain unchanged.
+LAYOUT_TEST_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/folio-layout-run.XXXXXX")"
+trap 'rm -rf "$LAYOUT_TEST_DIRECTORY"' EXIT
+mkdir -p "$LAYOUT_TEST_DIRECTORY/Home" "$LAYOUT_TEST_DIRECTORY/Tmp"
+CFFIXED_USER_HOME="$LAYOUT_TEST_DIRECTORY/Home" \
+    TMPDIR="$LAYOUT_TEST_DIRECTORY/Tmp/" \
+    "$TEST_ROOT/layout-tests" "$PROJECT_ROOT/build/Fixtures"
