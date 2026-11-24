@@ -108,6 +108,7 @@ mkdir -p "$LAYOUT_TEST_DIRECTORY/Home" "$LAYOUT_TEST_DIRECTORY/Tmp"
 CFFIXED_USER_HOME="$LAYOUT_TEST_DIRECTORY/Home" \
     TMPDIR="$LAYOUT_TEST_DIRECTORY/Tmp/" \
     python3 - "$TEST_ROOT/layout-tests" "$PROJECT_ROOT/build/Fixtures" "$LAYOUT_TEST_DIRECTORY" <<'PY'
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -141,13 +142,15 @@ with (contents / "Info.plist").open("wb") as stream:
 subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app)],
                check=True, timeout=60)
 print("START layout regression: launching disposable application bundle", flush=True)
+environment = os.environ.copy()
+environment["FOLIO_LAYOUT_FIXTURES"] = str(fixtures)
 try:
     subprocess.run([
-        str(executable), str(fixtures),
+        str(executable),
         "-ApplePersistenceIgnoreState", "YES",
         "-NSQuitAlwaysKeepsWindows", "NO",
         "-NSShouldRestoreWindows", "NO",
-    ], check=True, timeout=120)
+    ], env=environment, check=True, timeout=120)
 except subprocess.TimeoutExpired:
     print("FAIL layout regression: external 120-second process timeout", file=sys.stderr, flush=True)
     sys.exit(2)

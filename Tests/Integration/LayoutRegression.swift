@@ -30,6 +30,25 @@ private struct LayoutRegressionApp: App {
     }
 
     var body: some Scene {
+        if #available(macOS 15.0, *) {
+            primaryWindow.defaultLaunchBehavior(.presented)
+            secondaryWindows.defaultLaunchBehavior(.suppressed)
+        } else {
+            primaryWindow
+            secondaryWindows
+        }
+    }
+
+    private var primaryWindow: some Scene {
+        // The first test window has no data prerequisite. Secondary windows
+        // still use the real SwiftUI openWindow(value:) presentation path.
+        WindowGroup("Folio layout regression", id: "layout-root") {
+            LayoutRegressionRoot(driver: driver, index: 0)
+        }
+        .defaultSize(width: 1260, height: 820)
+    }
+
+    private var secondaryWindows: some Scene {
         WindowGroup("Folio layout regression", id: "layout", for: Int.self) { index in
             LayoutRegressionRoot(driver: driver, index: index.wrappedValue ?? 0)
         }
@@ -125,13 +144,14 @@ private final class LayoutRegressionDriver: ObservableObject {
     init() throws {
         setbuf(stdout, nil)
         let manager = FileManager.default
-        guard CommandLine.arguments.count > 1 else {
-            throw FolioError.message("Pass the generated EPUB fixture directory to layout-tests.")
+        guard let fixturePath = ProcessInfo.processInfo.environment["FOLIO_LAYOUT_FIXTURES"],
+              !fixturePath.isEmpty else {
+            throw FolioError.message("Set FOLIO_LAYOUT_FIXTURES to the generated EPUB fixture directory.")
         }
         root = manager.temporaryDirectory.appendingPathComponent("Folio-Layout-\(UUID().uuidString)", isDirectory: true)
         booksDirectory = root.appendingPathComponent("Books", isDirectory: true)
         try manager.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
-        let fixtureDirectory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let fixtureDirectory = URL(fileURLWithPath: fixturePath, isDirectory: true)
         let fixtures = try manager.contentsOfDirectory(at: fixtureDirectory, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension.lowercased() == "epub" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard fixtures.count >= 2 else { throw FolioError.message("Layout regression needs at least two EPUB fixtures.") }
