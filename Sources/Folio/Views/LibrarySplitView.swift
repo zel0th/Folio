@@ -75,12 +75,14 @@ final class LibrarySplitController: NSSplitViewController {
         sidebarItem.canCollapse = true
         sidebarItem.canCollapseFromWindowResize = false
         sidebarItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
-        sidebarItem.holdingPriority = .defaultHigh
+        // Keep pane holding priorities below AppKit's divider-drag priorities.
+        // .defaultHigh (750) pins the initial width and defeats setPosition.
+        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(200)
 
         collectionItem = NSSplitViewItem(viewController: collectionHost)
         collectionItem.minimumThickness = 280
         collectionItem.canCollapse = false
-        collectionItem.holdingPriority = .defaultLow
+        collectionItem.holdingPriority = NSLayoutConstraint.Priority(199)
 
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorHost)
         inspectorItem.minimumThickness = 255
@@ -88,7 +90,7 @@ final class LibrarySplitController: NSSplitViewController {
         inspectorItem.canCollapse = true
         inspectorItem.canCollapseFromWindowResize = false
         inspectorItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
-        inspectorItem.holdingPriority = .defaultHigh
+        inspectorItem.holdingPriority = NSLayoutConstraint.Priority(200)
         // Install once. Neither a book change nor a visibility toggle replaces
         // these controllers or their place in the split hierarchy.
         addSplitViewItem(sidebarItem)
@@ -153,11 +155,16 @@ final class LibrarySplitController: NSSplitViewController {
             // AppKit may add decoration/material subviews alongside the panes.
             // Divider indices belong to arrangedSubviews, not all subviews.
             if self.splitView.arrangedSubviews.count == 3 {
+                let panes = self.splitView.arrangedSubviews
                 if self.requestedSidebarVisible {
                     self.splitView.setPosition(self.rememberedSidebarWidth, ofDividerAt: 0)
+                    self.view.layoutSubtreeIfNeeded()
                 }
                 if self.requestedInspectorVisible {
-                    self.splitView.setPosition(self.splitView.bounds.width - self.rememberedInspectorWidth - self.splitView.dividerThickness,
+                    // The modern AppKit design may use a zero-width divider
+                    // even when dividerThickness reports a traditional pixel.
+                    let gap = max(0, panes[2].frame.minX - panes[1].frame.maxX)
+                    self.splitView.setPosition(self.splitView.bounds.maxX - self.rememberedInspectorWidth - gap,
                                                ofDividerAt: 1)
                 }
             }
@@ -170,11 +177,16 @@ final class LibrarySplitController: NSSplitViewController {
 
     private func rememberWidths() {
         guard hasInitialGeometry, !applyingGeometry, !isInvalidated else { return }
+        let panes = splitView.arrangedSubviews
+        guard panes.count == 3 else { return }
+        // Store the split panes' widths, which are the coordinates setPosition
+        // accepts. Hosting views may be inset inside AppKit's material wrappers.
+        // Remembering the host width would subtract that inset on every restore.
         if !sidebarItem.isCollapsed, sidebarHost.view.frame.width >= 210 {
-            rememberedSidebarWidth = min(420, sidebarHost.view.frame.width)
+            rememberedSidebarWidth = panes[0].frame.width
         }
         if !inspectorItem.isCollapsed, inspectorHost.view.frame.width >= 255 {
-            rememberedInspectorWidth = min(720, inspectorHost.view.frame.width)
+            rememberedInspectorWidth = panes[2].frame.width
         }
     }
 

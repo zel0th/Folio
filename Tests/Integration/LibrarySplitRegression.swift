@@ -30,6 +30,12 @@ enum LibrarySplitRegression {
     static weak var diagnosticController: LibrarySplitController?
     static weak var diagnosticWindow: NSWindow?
 
+    static func columnWidth(_ controller: LibrarySplitController, _ index: Int) -> CGFloat {
+        let columns = controller.splitView.arrangedSubviews
+        expect(columns.indices.contains(index), "native arranged column \(index) exists")
+        return columns[index].frame.width
+    }
+
     static func dumpGeometry(_ context: String) {
         guard let controller = diagnosticController, let window = diagnosticWindow else { return }
         let split = controller.splitView
@@ -43,6 +49,9 @@ enum LibrarySplitRegression {
         }
         for (index, view) in split.subviews.enumerated() {
             print("  subview[\(index)] \(view.identifier?.rawValue ?? String(describing: type(of: view))) frame=\(view.frame), hidden=\(view.isHidden)")
+        }
+        for (index, view) in split.arrangedSubviews.enumerated() {
+            print("  arranged[\(index)] frame=\(view.frame), hidden=\(view.isHidden)")
         }
     }
 
@@ -82,6 +91,10 @@ enum LibrarySplitRegression {
         window.tabbingMode = .disallowed
         window.contentMinSize = NSSize(width: 1000, height: 660)
         window.contentViewController = controller
+        // Installing a content controller can adopt its initial fitting size.
+        // Apply the fixture's requested size after that installation, as the
+        // real SwiftUI WindowGroup does when it applies defaultSize.
+        window.setContentSize(NSSize(width: 1320, height: 840))
         window.orderFrontRegardless()
         diagnosticController = controller
         diagnosticWindow = window
@@ -136,8 +149,12 @@ enum LibrarySplitRegression {
         expect(controller.sidebarHost.sizingOptions.isEmpty && controller.collectionHost.sizingOptions.isEmpty && controller.inspectorHost.sizingOptions.isEmpty,
                "hosting roots never generate content-derived min/max constraints")
         expect(localeSeen == "de_DE", "environment reaches nested representables across hosting roots")
-        expect(abs(controller.sidebarHost.view.frame.width - 255) < 2, "initial sidebar width (expected 255)")
-        expect(abs(controller.inspectorHost.view.frame.width - 320) < 2, "initial inspector width (expected 320)")
+        expect(abs(controller.splitView.bounds.width - 1320) < 2, "fixture preserves requested 1320-point content width")
+        // A native sidebar may wrap its hosting view in an inset material view.
+        // Divider positions and user-resized widths belong to arranged columns,
+        // not the potentially inset NSHostingView inside those columns.
+        expect(abs(columnWidth(controller, 0) - 255) < 2, "initial sidebar column width (expected 255)")
+        expect(abs(columnWidth(controller, 2) - 320) < 2, "initial inspector column width (expected 320)")
 
         // SwiftUI may first create this bridge while either column is hidden.
         // Verify those initial bindings before testing normal visible updates.
@@ -150,13 +167,14 @@ enum LibrarySplitRegression {
                                 inspector: AnyView(Text("Details")), environment: environment,
                                 sidebarVisible: false, inspectorVisible: false)
         hiddenWindow.contentViewController = hiddenController
+        hiddenWindow.setContentSize(NSSize(width: 1200, height: 760))
         hiddenWindow.orderFrontRegardless()
         diagnosticController = hiddenController
         diagnosticWindow = hiddenWindow
         settle(hiddenWindow, diagnosticLabel: "initial hidden columns")
         expect(hiddenController.sidebarItem.isCollapsed && hiddenController.inspectorItem.isCollapsed,
                "initial hidden bindings collapse both columns")
-        expect(abs(hiddenController.collectionHost.view.frame.width - hiddenController.splitView.bounds.width) <= 2,
+        expect(abs(columnWidth(hiddenController, 1) - hiddenController.splitView.bounds.width) <= 2,
                "collection uses available width with both columns initially hidden")
         hiddenController.update(sidebar: AnyView(Text("Authors")), collection: AnyView(Text("Books")),
                                 inspector: AnyView(Text("Details")), environment: environment,
@@ -164,8 +182,8 @@ enum LibrarySplitRegression {
         settle(hiddenWindow)
         expect(!hiddenController.sidebarItem.isCollapsed && !hiddenController.inspectorItem.isCollapsed,
                "initially hidden columns can be restored")
-        expect(abs(hiddenController.sidebarHost.view.frame.width - 255) < 2
-               && abs(hiddenController.inspectorHost.view.frame.width - 320) < 2,
+        expect(abs(columnWidth(hiddenController, 0) - 255) < 2
+               && abs(columnWidth(hiddenController, 2) - 320) < 2,
                "initially hidden columns restore their default widths")
         hiddenController.invalidate()
         hiddenWindow.close()
@@ -177,16 +195,16 @@ enum LibrarySplitRegression {
         controller.splitView.setPosition(302, ofDividerAt: 0)
         controller.splitView.setPosition(controller.splitView.bounds.width - 410 - controller.splitView.dividerThickness, ofDividerAt: 1)
         settle(window)
-        let chosenSidebarWidth = controller.sidebarHost.view.frame.width
-        let chosenInspectorWidth = controller.inspectorHost.view.frame.width
+        let chosenSidebarWidth = columnWidth(controller, 0)
+        let chosenInspectorWidth = columnWidth(controller, 2)
         expect(abs(chosenSidebarWidth - 302) < 2 && abs(chosenInspectorWidth - 410) < 2, "native dividers accept user widths")
         for index in 1...18 {
             update(index)
             settle(window)
             expect(controller.splitViewItems.map(ObjectIdentifier.init) == originalItems, "content update preserves native split items")
             expect(controller.children.map(ObjectIdentifier.init) == originalHosts, "content update preserves hosting controllers")
-            expect(abs(controller.sidebarHost.view.frame.width - chosenSidebarWidth) < 2, "content does not resize sidebar")
-            expect(abs(controller.inspectorHost.view.frame.width - chosenInspectorWidth) < 2, "content does not resize inspector")
+            expect(abs(columnWidth(controller, 0) - chosenSidebarWidth) < 2, "content does not resize sidebar")
+            expect(abs(columnWidth(controller, 2) - chosenInspectorWidth) < 2, "content does not resize inspector")
         }
 
         update(20, inspector: false)
@@ -194,14 +212,14 @@ enum LibrarySplitRegression {
         expect(controller.inspectorItem.isCollapsed, "inspector hides without removing a controller")
         update(21)
         settle(window)
-        expect(!controller.inspectorItem.isCollapsed && abs(controller.inspectorHost.view.frame.width - chosenInspectorWidth) < 2,
+        expect(!controller.inspectorItem.isCollapsed && abs(columnWidth(controller, 2) - chosenInspectorWidth) < 2,
                "inspector restores the user width")
         update(22, sidebar: false)
         settle(window)
         expect(controller.sidebarItem.isCollapsed, "sidebar hides without removing a controller")
         update(23)
         settle(window)
-        expect(!controller.sidebarItem.isCollapsed && abs(controller.sidebarHost.view.frame.width - chosenSidebarWidth) < 2,
+        expect(!controller.sidebarItem.isCollapsed && abs(columnWidth(controller, 0) - chosenSidebarWidth) < 2,
                "sidebar restores the user width")
 
         for index in 0..<12 {
