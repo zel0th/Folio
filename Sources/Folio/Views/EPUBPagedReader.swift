@@ -90,6 +90,7 @@ struct EPUBPagedReader: NSViewRepresentable {
         private var style = EPUBReaderStyle(fontSize: 19, dark: false)
         private var target: URL?
         private var output: PagedReaderDocumentBuilder.Output?
+        private var navigation: WKNavigation?
         private var task: Task<Void, Never>?
         private var worker: Task<PagedReaderDocumentBuilder.Output, Error>?
         private var generation = 0
@@ -137,6 +138,7 @@ struct EPUBPagedReader: NSViewRepresentable {
             ready = false
             task?.cancel()
             worker?.cancel()
+            navigation = nil
             webView?.stopLoading()
             output?.removeGeneratedFiles()
             output = nil
@@ -157,7 +159,7 @@ struct EPUBPagedReader: NSViewRepresentable {
                     // WebKit's file grant must use the same resolved path as the
                     // document. A root alias and a real source path are equivalent
                     // to Foundation, but not to its sandbox extension issuer.
-                    webView.loadFileURL(output.wrapperURL.standardizedFileURL.resolvingSymlinksInPath(),
+                    self.navigation = webView.loadFileURL(output.wrapperURL.standardizedFileURL.resolvingSymlinksInPath(),
                         allowingReadAccessTo: root.standardizedFileURL.resolvingSymlinksInPath())
                 } catch {
                     guard let self, self.generation == version, !Task.isCancelled else { return }
@@ -236,6 +238,7 @@ struct EPUBPagedReader: NSViewRepresentable {
             case "ready":
                 ready = true
                 location.isLoading = false
+                location.error = nil
                 applyStyle()
                 applyTarget()
                 publish()
@@ -280,9 +283,11 @@ struct EPUBPagedReader: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard navigation === self.navigation else { return }
             if (error as NSError).code != NSURLErrorCancelled { reportNavigationFailure(error); fail() }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard navigation === self.navigation else { return }
             if (error as NSError).code != NSURLErrorCancelled { reportNavigationFailure(error); fail() }
         }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
@@ -298,6 +303,7 @@ struct EPUBPagedReader: NSViewRepresentable {
             generation += 1
             task?.cancel()
             worker?.cancel()
+            navigation = nil
             output?.removeGeneratedFiles()
             output = nil
             if pagination?.owner === self {

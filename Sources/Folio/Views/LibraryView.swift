@@ -332,6 +332,11 @@ struct LibraryView: View {
                 guard press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
                 return moveSelection(press.key, columns: 1, grouped: true) ? .handled : .ignored
             }
+            .onKeyPress(.return) {
+                guard let book = store.filteredBooks.first(where: { $0.id == store.selection }) else { return .ignored }
+                openBook(book, mode: "reader")
+                return .handled
+            }
             .onChange(of: store.selection) { _, selection in
                 if let selection { proxy.scrollTo(selection, anchor: .center) }
             }

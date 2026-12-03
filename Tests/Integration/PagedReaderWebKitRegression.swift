@@ -31,6 +31,41 @@ enum PagedReaderWebKitRegression {
         return nil
     }
 
+    static func assertRenderedText(in view: WKWebView) {
+        let geometry = evaluate("""
+            const h = document.querySelector('h1'), r = h.getBoundingClientRect(), s = getComputedStyle(h);
+            return JSON.stringify({rect:r.toJSON(),color:s.color,visibility:s.visibility,display:s.display,
+              content:document.getElementById('folio-paged-content').getBoundingClientRect().toJSON(),
+              metrics:window.__folioPagedMetrics()});
+            """, in: view)
+        print("Paged first-page rendering: \(String(describing: geometry))")
+        expect((evaluate("""
+            const h=document.querySelector('h1'),r=h.getBoundingClientRect(),s=getComputedStyle(h);
+            return r.width>0 && r.height>0 && r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight && s.visibility==='visible';
+            """, in: view) as? Bool) == true, "first heading is laid out inside the visible viewport")
+        var snapshot: NSImage?
+        var finished = false
+        view.takeSnapshot(with: nil) { image, error in
+            snapshot = image; finished = true
+            if let error { print("Paged snapshot error: \(error)") }
+        }
+        eventually("rendered page snapshot available") { finished }
+        guard let data = snapshot?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else {
+            fatalError("FAIL paged reader: no page bitmap")
+        }
+        var ink = 0
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+                if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                   color.alphaComponent > 0.5 && color.redComponent < 0.7 && color.greenComponent < 0.7 && color.blueComponent < 0.7 { ink += 1 }
+            }
+        }
+        expect(ink > 100, "page snapshot contains visible dark text, not an empty white surface")
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("build/LayoutSnapshots")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("reader-paged-light.png"))
+    }
+
     static func main() throws {
         setbuf(stdout, nil)
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -89,6 +124,7 @@ enum PagedReaderWebKitRegression {
             !pagination.location.isLoading && pagination.location.count > 3
         }
         expect(pagination.location.page == 1 && pagination.location.chapterIndex == 0, "first page and chapter selected")
+        assertRenderedText(in: view)
         expect(view.configuration.defaultWebpagePreferences.allowsContentJavaScript == false, "book JavaScript disabled")
         expect(!view.configuration.websiteDataStore.isPersistent, "private WebKit data store")
         eventually("relative image rendered") {
@@ -168,7 +204,9 @@ enum PagedReaderWebKitRegression {
         eventually("RTL chapter uses RTL page layout") { pagination.location.isRightToLeft && pagination.location.page == 1 && pagination.location.count > 3 }
         _ = evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))", in: restoredView)
         eventually("left arrow advances RTL reading") { pagination.location.page == 2 }
-        expect((evaluate("return new DOMMatrix(getComputedStyle(document.getElementById('folio-paged-content')).transform).m41 > 0", in: restoredView) as? Bool) == true, "RTL pages move toward left-hand columns")
+        eventually("RTL pages move toward left-hand columns") {
+            (evaluate("return new DOMMatrix(getComputedStyle(document.getElementById('folio-paged-content')).transform).m41 > 0", in: restoredView) as? Bool) == true
+        }
         EPUBPagedReader.dismantleNSView(restoredView, coordinator: restoredCoordinator)
         let outside = root.appendingPathComponent("outside.xhtml")
         try "<p>Outside</p>".write(to: outside, atomically: true, encoding: .utf8)
