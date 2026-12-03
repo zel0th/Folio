@@ -2,7 +2,6 @@ import AppKit
 import Darwin
 import SwiftUI
 import FolioCore
-import Darwin
 
 /// Exercises the actual application views in SwiftUI-created windows. This
 /// intentionally runs a display cycle between mutations: model-only tests do
@@ -160,10 +159,10 @@ private final class LayoutRegressionDriver: ObservableObject {
         // Changing CFFIXED_USER_HOME here would be too late if AppKit has
         // already initialized its defaults domain while creating the App.
         // These overrides are volatile. No AppPreferences property is written;
-        // the real reader selects continuous mode without changing user defaults.
+        // the real reader selects paged mode without changing user defaults.
         UserDefaults.standard.setVolatileDomain([
             "folio.language": "ru", "folio.appearance": "auto",
-            "folio.readerLayout": "continuous", "folio.syntaxTheme": "auto",
+            "folio.readerLayout": "paged", "folio.syntaxTheme": "auto",
             "excludedBookPaths": [String](), "ApplePersistenceIgnoreState": true,
             "NSQuitAlwaysKeepsWindows": false, "NSShouldRestoreWindows": false,
         ], forName: UserDefaults.argumentDomain)
@@ -256,6 +255,13 @@ private final class LayoutRegressionDriver: ObservableObject {
             try await captureContent(of: library, name: darkAppearance ? "library-dark" : "library-light")
         }
 
+        for mode in 0...2 {
+            UserDefaults.standard.set(mode, forKey: "folio.libraryViewStyle")
+            UserDefaults.standard.set(mode == 2 ? 1.7 : 0.7, forKey: "folio.libraryBookScale")
+            try await settle(250)
+            try await captureContent(of: library, name: "library-mode-\(mode)")
+        }
+
         for cycle in 0..<18 {
             let index = cycle % stores.count
             let store = stores[index]
@@ -265,6 +271,8 @@ private final class LayoutRegressionDriver: ObservableObject {
             let height: CGFloat = cycle % 2 == 0 ? 680 : 940
             window.setContentSize(NSSize(width: width, height: height))
             dark = cycle % 2 != 0
+            UserDefaults.standard.set(cycle % 3, forKey: "folio.libraryViewStyle")
+            UserDefaults.standard.set(cycle % 2 == 0 ? 0.7 : 1.7, forKey: "folio.libraryBookScale")
             store.query = cycle % 3 == 0 ? "no matching title" : ""
             store.selection = cycle % 2 == 0 ? nil : expanded[cycle % expanded.count].id
             try await settle()
@@ -292,7 +300,7 @@ private final class LayoutRegressionDriver: ObservableObject {
             editor.readerFontSize = cycle % 2 == 0 ? 15 : 27
             editor.workspaceTab = "reader"
             try await settle(180)
-            editor.workspaceTab = "check"
+            editor.workspaceTab = "metadata"
             try await settle()
             try require(editor.errorMessage == nil, "Editor preview produced an error")
             // No drafts are changed or saved. This mirrors successful navigation

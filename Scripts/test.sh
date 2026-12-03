@@ -32,6 +32,11 @@ swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/WindowLifecyc
 "$TEST_ROOT/window-tests"
 
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/LibraryBookNavigation.swift Tests/Integration/LibraryBookNavigationRegression.swift \
+    -o "$TEST_ROOT/library-navigation-tests"
+"$TEST_ROOT/library-navigation-tests"
+
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/LibrarySplitView.swift Tests/Integration/LibrarySplitRegression.swift \
     -o "$TEST_ROOT/library-split-tests"
 FOLIO_SPLIT_DIAGNOSTICS=1 "$TEST_ROOT/library-split-tests"
@@ -41,10 +46,32 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -o "$TEST_ROOT/reader-tests"
 "$TEST_ROOT/reader-tests"
 
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift \
+    Tests/Integration/PagedReaderRegression.swift -o "$TEST_ROOT/paged-document-tests"
+"$TEST_ROOT/paged-document-tests"
+
 swiftc -D FOLIO_READER_WEBKIT_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/EPUBContinuousReader.swift \
     Tests/Integration/ReaderWebKitRegression.swift -o "$TEST_ROOT/reader-webkit-tests"
 "$TEST_ROOT/reader-webkit-tests"
+
+swiftc -D FOLIO_PAGED_READER_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift \
+    Sources/Folio/Views/EPUBPagedReader.swift Tests/Integration/PagedReaderWebKitRegression.swift \
+    -o "$TEST_ROOT/paged-reader-tests"
+"$TEST_ROOT/paged-reader-tests"
+
+swiftc -parse-as-library -D FOLIO_COVER_DOWNLOAD_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/CoverImageDownload.swift Tests/Integration/CoverDownloadRegression.swift \
+    -o "$TEST_ROOT/cover-download-tests"
+"$TEST_ROOT/cover-download-tests"
+
+swiftc -parse-as-library -D FOLIO_COVER_BROWSER_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/Views/CoverImageDownload.swift Sources/Folio/Views/CoverSearchSupport.swift \
+    Sources/Folio/Views/CoverSearchBrowser.swift Tests/Integration/CoverBrowserRegression.swift \
+    -o "$TEST_ROOT/cover-browser-tests"
+"$TEST_ROOT/cover-browser-tests"
 
 swiftc -D FOLIO_SYNTAX_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     Sources/Folio/Views/SyntaxHighlighter.swift Tests/Integration/SyntaxRegression.swift \
@@ -85,6 +112,12 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" Sources/Folio/LibraryCatalogCache.swift \
     Tests/Integration/LibraryCacheRegression.swift -o "$TEST_ROOT/cache-tests"
 "$TEST_ROOT/cache-tests" "$PROJECT_ROOT/build/Fixtures"
+
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" Sources/Folio/LibraryValidation.swift \
+    Tests/Integration/LibraryValidationRegression.swift -o "$TEST_ROOT/validation-tests"
+"$TEST_ROOT/validation-tests" "$PROJECT_ROOT/build/Fixtures"
 
 # Exercise the actual application views in native SwiftUI windows. The test
 # supplies its own @main App, so exclude only the normal application entry point.

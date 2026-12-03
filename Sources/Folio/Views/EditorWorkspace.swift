@@ -4,11 +4,13 @@ import FolioCore
 
 private enum BookWorkspaceSheet: Identifiable {
     case optimization
+    case coverSearch
     case rename(String)
     case deletion(String, [String])
     var id: String {
         switch self {
         case .optimization: return "optimization"
+        case .coverSearch: return "cover-search"
         case .rename(let path): return "rename:" + path
         case .deletion(let path, _): return "delete:" + path
         }
@@ -20,11 +22,12 @@ struct EditorWorkspace: View {
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject var editor: BookEditor
     @FolioState private var presentedSheet: BookWorkspaceSheet?
+    @StateObject private var windowHandle = BookWindowHandle()
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Button(action: store.closeEditor) { Label(L("Библиотека"), systemImage: "chevron.left") }
+                Button(action: goBack) { Label(L("Библиотека"), systemImage: "chevron.left") }
                     .buttonStyle(.borderless)
                 Divider().frame(height: 18)
                 Text(editor.originalURL.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -36,7 +39,6 @@ struct EditorWorkspace: View {
                 Text(L("Сведения")).tag("metadata")
                 Text(L("Содержимое")).tag("content")
                 Text(L("Чтение")).tag("reader")
-                Text(L("Проверка")).tag("check")
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 570)
             .padding(.horizontal, 20).padding(.bottom, 12)
@@ -45,12 +47,12 @@ struct EditorWorkspace: View {
                 switch editor.workspaceTab {
                 case "content": ResourceEditor(editor: editor, presentedSheet: $presentedSheet)
                 case "reader": ReaderView(editor: editor)
-                case "check": validation
-                default: MetadataEditor(editor: editor)
+                default: MetadataEditor(editor: editor, onSearchCover: { presentedSheet = .coverSearch })
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(BookWindowReader(handle: windowHandle))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { store.showingMetadataSearch = true } label: { Label(L("Найти сведения"), systemImage: "sparkle.magnifyingglass") }
@@ -64,6 +66,10 @@ struct EditorWorkspace: View {
         }
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
+            case .coverSearch:
+                CoverSearchBrowser(query: ([editor.metadata.title] + editor.metadata.authors).joined(separator: " ")) {
+                    editor.setCover($0)
+                }
             case .optimization:
                 OptimizationChangesView(editor: editor, onClose: { presentedSheet = nil })
             case .rename(let path):
@@ -79,49 +85,40 @@ struct EditorWorkspace: View {
         } message: { Text(editor.errorMessage.map { L($0) } ?? "") }
     }
 
-    private var validation: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Проверка EPUB")).font(.title2.weight(.semibold))
-                    Text(L("Структура архива, метаданные и внутренние ресурсы."))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 16)
-                Button(L("Проверить"), action: editor.validateDraft).buttonStyle(.borderedProminent)
-            }.padding(24)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: editor.issues.isEmpty ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
-                            .font(.system(size: 32)).foregroundStyle(editor.issues.isEmpty ? .green : .orange)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(editor.issues.isEmpty ? L("Проблем не обнаружено") : LFormat("Замечаний: %d", editor.issues.count)).font(.headline)
-                            Text(L("Проверка выполняется также перед сохранением."))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }.padding(.vertical, 8)
-                    ForEach(Array(editor.issues.enumerated()), id: \.offset) { index, issue in
-                        HStack(alignment: .top, spacing: 12) {
-                            Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
-                            Text(L(issue)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        }.padding(.vertical, 10)
-                        Divider()
-                    }
-                }.padding(24).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            Divider()
-            Text(L("Это встроенная проверка целостности, а не сертификация EPUBCheck."))
-                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    private func goBack() {
+        FolioWindowLifecycle.goBack(from: windowHandle.window) {
+            store.closeEditor()
+            return store.editor == nil
+        }
+    }
+}
+
+/// Capture this scene's own window without publishing during view attachment.
+/// A click must never close whichever unrelated window happens to be key.
+@MainActor
+private final class BookWindowHandle: ObservableObject {
+    weak var window: NSWindow?
+}
+
+private struct BookWindowReader: NSViewRepresentable {
+    let handle: BookWindowHandle
+    func makeNSView(context: Context) -> CaptureView { CaptureView(handle: handle) }
+    func updateNSView(_ view: CaptureView, context: Context) { handle.window = view.window }
+    final class CaptureView: NSView {
+        private weak var handle: BookWindowHandle?
+        init(handle: BookWindowHandle) { self.handle = handle; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            handle?.window = window
+        }
     }
 }
 
 private struct MetadataEditor: View {
     @ObservedObject private var preferences = AppPreferences.shared
     @ObservedObject var editor: BookEditor
+    let onSearchCover: () -> Void
     @FolioState private var authorsText = ""
     var body: some View {
         HSplitView {
@@ -129,7 +126,10 @@ private struct MetadataEditor: View {
                 VStack(spacing: 16) {
                     CoverView(data: editor.coverData, title: editor.metadata.title, author: editor.metadata.authors.first ?? "")
                         .aspectRatio(0.68, contentMode: .fit)
-                    Button(L("Изменить обложку…"), action: editor.chooseCover)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { coverButtons }
+                        VStack(spacing: 8) { coverButtons }
+                    }
                     Text(L("Обложка будет встроена в сам файл EPUB."))
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }.padding(22)
@@ -173,6 +173,11 @@ private struct MetadataEditor: View {
         .onChange(of: editor.metadata.authors) { _, value in
             if splitValues(authorsText) != value { authorsText = value.joined(separator: "; ") }
         }
+    }
+    @ViewBuilder private var coverButtons: some View {
+        Button(L("Изменить обложку…"), action: editor.chooseCover)
+        Button(action: onSearchCover) { Label(L("Найти обложку…"), systemImage: "globe") }
+            .accessibilityIdentifier("search-cover-browser")
     }
     private func splitValues(_ value: String) -> [String] {
         value.components(separatedBy: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }

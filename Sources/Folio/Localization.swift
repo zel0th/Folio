@@ -40,6 +40,7 @@ enum FolioLocalization {
     }
 
     private static let errorPatterns: [(String, NSRegularExpression)] = [
+        "Не удалось загрузить обложку: ответ сайта %@.",
         "Не поддерживается кодировка ресурса %@. Используйте UTF-8 или UTF-16.",
         "Не удалось прочитать CSS для обновления ссылок: %@",
         "Не удалось безопасно обновить ссылки в %@: %@",
@@ -63,6 +64,55 @@ enum FolioLocalization {
     }()
 
     private static let translations = #"""
+Найти обложку…|Find cover…|Cover suchen…|Rechercher une couverture…|Buscar portada…
+Поиск обложки|Cover search|Coversuche|Recherche de couverture|Búsqueda de portada
+Название книги или автор|Book title or author|Buchtitel oder Autor|Titre du livre ou auteur|Título del libro o autor
+Назад|Back|Zurück|Retour|Atrás
+Вперёд|Forward|Vorwärts|Suivant|Adelante
+Обновить страницу|Reload page|Seite neu laden|Recharger la page|Recargar página
+Выбрать изображение|Select image|Bild auswählen|Sélectionner une image|Seleccionar imagen
+Нажмите на нужную картинку на странице. Для перехода по ссылкам выключите выбор изображения.|Click the image on the page. Turn off image selection to follow links.|Klicken Sie auf das gewünschte Bild. Deaktivieren Sie die Bildauswahl, um Links zu öffnen.|Cliquez sur l’image souhaitée. Désactivez la sélection d’image pour suivre les liens.|Haga clic en la imagen. Desactive la selección de imagen para seguir enlaces.
+Откройте картинку нужного размера, затем нажмите «Выбрать изображение». Также можно нажать на картинку с клавишей ⌥.|Open the image at the desired size, then click Select image. You can also hold ⌥ and click an image.|Öffnen Sie das Bild in der gewünschten Größe und klicken Sie auf Bild auswählen. Alternativ klicken Sie mit gedrückter ⌥-Taste auf ein Bild.|Ouvrez l’image à la taille souhaitée, puis cliquez sur Sélectionner une image. Vous pouvez aussi cliquer sur l’image en maintenant ⌥.|Abra la imagen al tamaño deseado y pulse Seleccionar imagen. También puede mantener ⌥ al hacer clic en una imagen.
+Скрыть сообщение|Dismiss message|Meldung ausblenden|Masquer le message|Ocultar mensaje
+Если сайт просит войти или пройти проверку, выполните её на странице либо выберите другой источник.|If the site asks you to sign in or complete a check, do so on the page or choose another source.|Wenn die Website eine Anmeldung oder Prüfung verlangt, führen Sie diese auf der Seite durch oder wählen Sie eine andere Quelle.|Si le site demande une connexion ou une vérification, effectuez-la sur la page ou choisissez une autre source.|Si el sitio solicita iniciar sesión o completar una verificación, hágalo en la página o elija otra fuente.
+Использовать обложку|Use cover|Cover verwenden|Utiliser la couverture|Usar portada
+Предпросмотр обложки|Cover preview|Covervorschau|Aperçu de la couverture|Vista previa de portada
+Загрузка изображения…|Downloading image…|Bild wird geladen…|Téléchargement de l’image…|Descargando imagen…
+Отменить загрузку|Cancel download|Download abbrechen|Annuler le téléchargement|Cancelar descarga
+Выбранная обложка|Selected cover|Ausgewähltes Cover|Couverture sélectionnée|Portada seleccionada
+Обложка изменится после нажатия «Использовать обложку».|The cover changes after you click Use cover.|Das Cover wird nach einem Klick auf Cover verwenden geändert.|La couverture changera après un clic sur Utiliser la couverture.|La portada cambiará cuando pulse Usar portada.
+Выберите картинку на странице, чтобы посмотреть её перед применением.|Select an image on the page to preview it before applying.|Wählen Sie ein Bild auf der Seite, um es vor dem Übernehmen anzusehen.|Sélectionnez une image sur la page pour la prévisualiser avant de l’appliquer.|Seleccione una imagen de la página para verla antes de aplicarla.
+Не удалось получить адрес изображения. Откройте оригинал картинки или выберите другую.|Could not get the image address. Open the original image or choose another.|Die Bildadresse konnte nicht ermittelt werden. Öffnen Sie das Originalbild oder wählen Sie ein anderes.|Impossible d’obtenir l’adresse de l’image. Ouvrez l’original ou choisissez une autre image.|No se pudo obtener la dirección de la imagen. Abra la original o elija otra.
+Не удалось загрузить изображение.|Could not download the image.|Das Bild konnte nicht geladen werden.|Impossible de télécharger l’image.|No se pudo descargar la imagen.
+Не удалось открыть страницу. Попробуйте обновить её или выберите другой источник.|Could not open the page. Reload it or choose another source.|Die Seite konnte nicht geöffnet werden. Laden Sie sie neu oder wählen Sie eine andere Quelle.|Impossible d’ouvrir la page. Rechargez-la ou choisissez une autre source.|No se pudo abrir la página. Recárguela o elija otra fuente.
+Страница была закрыта WebKit. Нажмите «Обновить страницу».|WebKit closed the page. Click Reload page.|WebKit hat die Seite geschlossen. Klicken Sie auf Seite neu laden.|WebKit a fermé la page. Cliquez sur Recharger la page.|WebKit cerró la página. Pulse Recargar página.
+Этот адрес нельзя открыть в поиске обложек.|This address cannot be opened in cover search.|Diese Adresse kann nicht in der Coversuche geöffnet werden.|Cette adresse ne peut pas être ouverte dans la recherche de couverture.|Esta dirección no se puede abrir en la búsqueda de portadas.
+Сайт временно недоступен или ограничил доступ. Можно пройти проверку на странице, обновить её или выбрать другой источник.|The site is unavailable or has restricted access. Complete its check, reload the page or choose another source.|Die Website ist nicht verfügbar oder schränkt den Zugriff ein. Führen Sie die Prüfung durch, laden Sie die Seite neu oder wählen Sie eine andere Quelle.|Le site est indisponible ou limite l’accès. Effectuez la vérification, rechargez la page ou choisissez une autre source.|El sitio no está disponible o restringe el acceso. Complete la verificación, recargue la página o elija otra fuente.
+Яндекс Картинки|Yandex Images|Yandex Bilder|Yandex Images|Yandex Imágenes
+Яндекс Книги|Yandex Books|Yandex Bücher|Yandex Livres|Yandex Libros
+Обложка должна загружаться по общедоступной ссылке HTTP или HTTPS.|The cover must use a public HTTP or HTTPS link.|Das Cover muss über einen öffentlichen HTTP- oder HTTPS-Link geladen werden.|La couverture doit utiliser un lien public HTTP ou HTTPS.|La portada debe usar un enlace público HTTP o HTTPS.
+Сайт не вернул изображение. Выберите другую картинку.|The site did not return an image. Choose another.|Die Website hat kein Bild zurückgegeben. Wählen Sie ein anderes.|Le site n’a pas renvoyé d’image. Choisissez-en une autre.|El sitio no devolvió una imagen. Elija otra.
+Не удалось загрузить обложку: ответ сайта %@.|Could not download the cover: website response %@.|Das Cover konnte nicht geladen werden: Website-Antwort %@.|Impossible de télécharger la couverture : réponse du site %@.|No se pudo descargar la portada: respuesta del sitio %@.
+Изображение слишком велико. Выберите обложку до 20 МБ и 40 миллионов пикселей.|The image is too large. Choose a cover under 20 MB and 40 million pixels.|Das Bild ist zu groß. Wählen Sie ein Cover unter 20 MB und 40 Millionen Pixeln.|L’image est trop grande. Choisissez une couverture de moins de 20 Mo et 40 millions de pixels.|La imagen es demasiado grande. Elija una portada de menos de 20 MB y 40 millones de píxeles.
+По выбранной ссылке нет поддерживаемого изображения.|The selected link has no supported image.|Der gewählte Link enthält kein unterstütztes Bild.|Le lien sélectionné ne contient pas d’image prise en charge.|El enlace seleccionado no contiene una imagen compatible.
+Сайт перенаправляет загрузку слишком много раз.|The site redirected the download too many times.|Die Website hat den Download zu oft umgeleitet.|Le site a redirigé le téléchargement trop de fois.|El sitio redirigió la descarga demasiadas veces.
+Проверка изменений…|Checking changes…|Änderungen werden geprüft…|Vérification des modifications…|Comprobando cambios…
+Страницы|Pages|Seiten|Pages|Páginas
+Предыдущая страница|Previous page|Vorherige Seite|Page précédente|Página anterior
+Следующая страница|Next page|Nächste Seite|Page suivante|Página siguiente
+Страница %d из %d в главе|Page %d of %d in chapter|Seite %d von %d im Kapitel|Page %d sur %d du chapitre|Página %d de %d del capítulo
+← → · Пробел · Жест трекпада|← → · Space · Trackpad gesture|← → · Leertaste · Trackpad-Geste|← → · Espace · Geste du trackpad|← → · Espacio · Gesto del trackpad
+Перелистывайте страницы стрелками, клавишей пробела или горизонтальным жестом на трекпаде. Размер страниц подстраивается под окно и шрифт.|Turn pages using arrow keys, the space bar or a horizontal trackpad gesture. Pages adapt to the window and font size.|Blättern Sie mit den Pfeiltasten, der Leertaste oder einer horizontalen Trackpad-Geste. Die Seiten passen sich an Fenster und Schriftgröße an.|Tournez les pages avec les flèches, la barre d’espace ou un geste horizontal du trackpad. Les pages s’adaptent à la fenêtre et à la taille du texte.|Pase las páginas con las flechas, la barra espaciadora o un gesto horizontal del trackpad. Las páginas se adaptan a la ventana y al tamaño de letra.
+Проверка книги…|Checking book…|Buch wird geprüft…|Vérification du livre…|Comprobando libro…
+Файл изменён. Повторите проверку.|The file has changed. Check it again.|Die Datei wurde geändert. Prüfen Sie sie erneut.|Le fichier a changé. Vérifiez-le à nouveau.|El archivo ha cambiado. Compruébelo de nuevo.
+Проверяется сохранённый EPUB. Несохранённые изменения открытой книги не учитываются.|The saved EPUB is checked. Unsaved changes to an open book are not included.|Die gespeicherte EPUB-Datei wird geprüft. Ungespeicherte Änderungen eines geöffneten Buchs werden nicht berücksichtigt.|La vérification porte sur l’EPUB enregistré. Les modifications non enregistrées d’un livre ouvert ne sont pas prises en compte.|Se comprueba el EPUB guardado. No se incluyen los cambios sin guardar de un libro abierto.
+Файл книги недоступен.|The book file is unavailable.|Die Buchdatei ist nicht verfügbar.|Le fichier du livre est indisponible.|El archivo del libro no está disponible.
+Файл книги изменился во время проверки. Проверьте его снова.|The book file changed during validation. Check it again.|Die Buchdatei wurde während der Prüfung geändert. Prüfen Sie sie erneut.|Le fichier du livre a changé pendant la vérification. Vérifiez-le à nouveau.|El archivo del libro cambió durante la comprobación. Compruébelo de nuevo.
+Дерево с обложками|Cover tree|Baumansicht mit Buchcovern|Arborescence avec couvertures|Árbol con portadas
+Масштаб книг|Book size|Buchgröße|Taille des livres|Tamaño de los libros
+Масштаб доступен в режимах с обложками|Size is adjustable in cover views|Die Größe lässt sich in Coveransichten ändern|La taille est réglable dans les vues avec couvertures|El tamaño se ajusta en las vistas con portadas
+Развёрнуто|Expanded|Ausgeklappt|Développé|Expandido
+Свёрнуто|Collapsed|Eingeklappt|Réduit|Contraído
 Показать боковую панель|Show sidebar|Seitenleiste einblenden|Afficher la barre latérale|Mostrar barra lateral
 Скрыть боковую панель|Hide sidebar|Seitenleiste ausblenden|Masquer la barre latérale|Ocultar barra lateral
 Режим чтения|Reading layout|Lesemodus|Mode de lecture|Modo de lectura

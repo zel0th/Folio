@@ -23,10 +23,11 @@ struct FolioSettings: View {
             }
             Section(L("Чтение")) {
                 Picker(L("Режим чтения"), selection: $preferences.readerLayout) {
+                    Text(L("Страницы")).tag("paged")
                     Text(L("По главам")).tag("chapters")
                     Text(L("Сплошное полотно")).tag("continuous")
                 }
-                Text(L("Вся книга прокручивается непрерывно, без переключения между главами."))
+                Text(L("Перелистывайте страницы стрелками, клавишей пробела или горизонтальным жестом на трекпаде. Размер страниц подстраивается под окно и шрифт."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section(L("Редактор кода")) {

@@ -127,7 +127,10 @@ private struct WindowCloseGuard: NSViewRepresentable {
         }
         func attachIfNeeded() {
             guard let window else { return }
-            FolioWindowLifecycle.install(on: window) { [weak store] in
+            FolioWindowLifecycle.install(on: window, isLibrary: { [weak store] in
+                guard let store else { return false }
+                return store.editor == nil
+            }) { [weak store] in
                 store?.confirmEditorCanClose() ?? true
             }
         }

@@ -5,9 +5,17 @@ import Foundation
 struct LibraryAuthorNode: Identifiable {
     let author: String
     let books: [BookItem]
+    let cycles: [LibraryCycleNode]
+    let standalone: [BookItem]
     var id: String { author }
-    var cycles: [LibraryCycleNode] { LibraryTree.cycles(books) }
-    var standalone: [BookItem] { books.filter { $0.metadata.series.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.sorted(by: LibraryTree.bookOrder) }
+
+    init(author: String, books: [BookItem]) {
+        self.author = author
+        self.books = books
+        cycles = LibraryTree.cycles(books)
+        standalone = books.filter { $0.metadata.series.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted(by: LibraryTree.bookOrder)
+    }
 }
 
 struct LibraryCycleNode: Identifiable {

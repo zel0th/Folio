@@ -6,10 +6,12 @@ struct ReaderView: View {
     @ObservedObject var editor: BookEditor
     @Environment(\.colorScheme) private var colorScheme
     @FolioState private var chapterTitles: [String: String] = [:]
+    @StateObject private var pagination = ReaderPaginationController()
 
     private var chapters: [EPUBResource] { editor.document.readingOrder }
     private var allDocuments: [EPUBResource] { editor.resources.filter { $0.mediaType.contains("html") } }
     private var selectedIndex: Int? { chapters.firstIndex { $0.id == editor.readerPath } }
+    private var isPaged: Bool { preferences.readerLayout == "paged" }
     private var chapterURL: URL? {
         guard let root = editor.previewRootURL, !editor.readerPath.isEmpty else { return nil }
         var components = URLComponents(url: root.appendingPathComponent(editor.readerPath), resolvingAgainstBaseURL: false)
@@ -22,16 +24,23 @@ struct ReaderView: View {
             HStack(spacing: 14) {
                 Button { editor.readerShowsChapters.toggle() } label: { Label(L("Главы"), systemImage: "list.bullet") }
                     .help(L("Показать список глав"))
-                Button { move(-1) } label: { Image(systemName: "chevron.left") }
-                    .disabled(selectedIndex == nil || selectedIndex == 0)
-                    .help(L("Предыдущая глава"))
-                Button { move(1) } label: { Image(systemName: "chevron.right") }
-                    .disabled(selectedIndex == nil || selectedIndex == chapters.count - 1)
-                    .help(L("Следующая глава"))
+                Button { if isPaged { pagination.move(-1) } else { move(-1) } } label: { Image(systemName: isPaged && pagination.location.isRightToLeft ? "chevron.right" : "chevron.left") }
+                    .disabled(isPaged ? !pagination.location.canGoBack : (selectedIndex == nil || selectedIndex == 0))
+                    .help(L(isPaged ? "Предыдущая страница" : "Предыдущая глава"))
+                    .accessibilityLabel(L(isPaged ? "Предыдущая страница" : "Предыдущая глава"))
+                Button { if isPaged { pagination.move(1) } else { move(1) } } label: { Image(systemName: isPaged && pagination.location.isRightToLeft ? "chevron.left" : "chevron.right") }
+                    .disabled(isPaged ? !pagination.location.canGoForward : (selectedIndex == nil || selectedIndex == chapters.count - 1))
+                    .help(L(isPaged ? "Следующая страница" : "Следующая глава"))
+                    .accessibilityLabel(L(isPaged ? "Следующая страница" : "Следующая глава"))
                 if let index = selectedIndex {
                     Text(LFormat("Глава %d из %d", index + 1, chapters.count)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Picker(L("Режим чтения"), selection: $preferences.readerLayout) {
+                    Text(L("Страницы")).tag("paged")
+                    Text(L("По главам")).tag("chapters")
+                    Text(L("Сплошное полотно")).tag("continuous")
+                }.labelsHidden().frame(width: 155)
                 Image(systemName: "textformat.size.smaller").accessibilityHidden(true)
                 Slider(value: $editor.readerFontSize, in: 13...30, step: 1).frame(width: 120).accessibilityLabel(L("Размер шрифта"))
                 Image(systemName: "textformat.size.larger").accessibilityHidden(true)
@@ -41,7 +50,7 @@ struct ReaderView: View {
             HSplitView {
                 if editor.readerShowsChapters {
                     List(selection: Binding<String?>(get: { editor.readerPath }, set: { if let value = $0 { select(value) } })) {
-                        ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+                        ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("\(index + 1)").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
                                 Text(chapterTitles[chapter.id] ?? chapter.name).lineLimit(2)
@@ -50,7 +59,22 @@ struct ReaderView: View {
                     }.listStyle(.sidebar).frame(minWidth: 170, idealWidth: 230, maxWidth: 340)
                 }
                 if let url = chapterURL, let root = editor.previewRootURL {
-                    if preferences.readerLayout == "continuous", chapters.contains(where: { $0.id == editor.readerPath }) {
+                    if isPaged {
+                        EPUBPagedReader(url: url, rootURL: root,
+                                        chapterURLs: chapters.map { root.appendingPathComponent($0.id) },
+                                        revision: editor.previewRevision,
+                                        readerStyle: EPUBReaderStyle(fontSize: editor.readerFontSize, dark: colorScheme == .dark),
+                                        allowedDocuments: allDocuments.map { root.appendingPathComponent($0.id) },
+                                        pagination: pagination, onNavigate: navigate)
+                            .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay {
+                                if let message = pagination.location.error {
+                                    ContentUnavailableView(L("Не удалось открыть режим чтения."), systemImage: "book.closed", description: Text(message))
+                                } else if pagination.location.isLoading {
+                                    ProgressView().padding(16).background(.regularMaterial, in: .rect(cornerRadius: 12))
+                                }
+                            }
+                    } else if preferences.readerLayout == "continuous", chapters.contains(where: { $0.id == editor.readerPath }) {
                         EPUBContinuousReader(url: url, rootURL: root,
                                              chapterURLs: chapters.map { root.appendingPathComponent($0.id) },
                                              revision: editor.previewRevision,
@@ -70,6 +94,14 @@ struct ReaderView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isPaged {
+                Divider()
+                HStack {
+                    Text(LFormat("Страница %d из %d в главе", pagination.location.page, pagination.location.count))
+                    Spacer()
+                    Text(L("← → · Пробел · Жест трекпада")).foregroundStyle(.secondary)
+                }.font(.caption).monospacedDigit().padding(.horizontal, 18).padding(.vertical, 9)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
