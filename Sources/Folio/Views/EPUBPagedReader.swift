@@ -154,7 +154,11 @@ struct EPUBPagedReader: NSViewRepresentable {
                         output.removeGeneratedFiles(); return
                     }
                     self.output = output
-                    webView.loadFileURL(output.wrapperURL, allowingReadAccessTo: root)
+                    // WebKit's file grant must use the same resolved path as the
+                    // document. A root alias and a real source path are equivalent
+                    // to Foundation, but not to its sandbox extension issuer.
+                    webView.loadFileURL(output.wrapperURL.standardizedFileURL.resolvingSymlinksInPath(),
+                        allowingReadAccessTo: root.standardizedFileURL.resolvingSymlinksInPath())
                 } catch {
                     guard let self, self.generation == version, !Task.isCancelled else { return }
                     self.fail()
@@ -276,12 +280,19 @@ struct EPUBPagedReader: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { fail() }
+            if (error as NSError).code != NSURLErrorCancelled { reportNavigationFailure(error); fail() }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { fail() }
+            if (error as NSError).code != NSURLErrorCancelled { reportNavigationFailure(error); fail() }
         }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
+
+        private func reportNavigationFailure(_ error: Error) {
+            #if FOLIO_PAGED_READER_TESTS
+            let error = error as NSError
+            print("Paged navigation failure: \(error.domain) \(error.code), \(error.userInfo)")
+            #endif
+        }
 
         func invalidate() {
             generation += 1
