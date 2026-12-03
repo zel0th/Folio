@@ -101,6 +101,11 @@ enum FolioLocalization {
 Предыдущая страница|Previous page|Vorherige Seite|Page précédente|Página anterior
 Следующая страница|Next page|Nächste Seite|Page suivante|Página siguiente
 Страница %d из %d в главе|Page %d of %d in chapter|Seite %d von %d im Kapitel|Page %d sur %d du chapitre|Página %d de %d del capítulo
+Страницы %d–%d из %d в главе|Pages %d–%d of %d in chapter|Seiten %d–%d von %d im Kapitel|Pages %d–%d sur %d du chapitre|Páginas %d–%d de %d del capítulo
+Страниц в развороте|Pages per spread|Seiten pro Ansicht|Pages par vue|Páginas por vista
+Одна страница|One page|Eine Seite|Une page|Una página
+Две страницы|Two pages|Zwei Seiten|Deux pages|Dos páginas
+Одна страница или разворот. В узком окне разворот временно заменяется одной страницей.|One page or a two-page spread. Narrow windows temporarily show a single page.|Eine Seite oder eine Doppelseite. In schmalen Fenstern wird vorübergehend eine einzelne Seite angezeigt.|Une page ou une double page. Les fenêtres étroites affichent temporairement une seule page.|Una página o una doble página. Las ventanas estrechas muestran temporalmente una sola página.
 ← → · Пробел · Жест трекпада|← → · Space · Trackpad gesture|← → · Leertaste · Trackpad-Geste|← → · Espace · Geste du trackpad|← → · Espacio · Gesto del trackpad
 Перелистывайте страницы стрелками, клавишей пробела или горизонтальным жестом на трекпаде. Размер страниц подстраивается под окно и шрифт.|Turn pages using arrow keys, the space bar or a horizontal trackpad gesture. Pages adapt to the window and font size.|Blättern Sie mit den Pfeiltasten, der Leertaste oder einer horizontalen Trackpad-Geste. Die Seiten passen sich an Fenster und Schriftgröße an.|Tournez les pages avec les flèches, la barre d’espace ou un geste horizontal du trackpad. Les pages s’adaptent à la fenêtre et à la taille du texte.|Pase las páginas con las flechas, la barra espaciadora o un gesto horizontal del trackpad. Las páginas se adaptan a la ventana y al tamaño de letra.
 Проверка книги…|Checking book…|Buch wird geprüft…|Vérification du livre…|Comprobando libro…

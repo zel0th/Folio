@@ -17,6 +17,9 @@ final class AppPreferences: ObservableObject {
     @Published var readerLayout: String {
         didSet { defaults.set(readerLayout, forKey: "folio.readerLayout") }
     }
+    @Published var readerPageSpread: Bool {
+        didSet { defaults.set(readerPageSpread, forKey: "folio.readerPageSpread") }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -28,6 +31,7 @@ final class AppPreferences: ObservableObject {
         syntaxTheme = ["auto", "xcodeLight", "xcodeDark", "solarizedLight", "solarizedDark"].contains(savedTheme) ? savedTheme : "auto"
         let savedReaderLayout = defaults.string(forKey: "folio.readerLayout") ?? "paged"
         readerLayout = ["paged", "chapters", "continuous"].contains(savedReaderLayout) ? savedReaderLayout : "paged"
+        readerPageSpread = defaults.bool(forKey: "folio.readerPageSpread")
     }
 
     var locale: Locale { Locale(identifier: FolioLocalization.resolvedLanguage(selection: language)) }

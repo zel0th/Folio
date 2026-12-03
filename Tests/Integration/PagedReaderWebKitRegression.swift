@@ -31,6 +31,57 @@ enum PagedReaderWebKitRegression {
         return nil
     }
 
+    /// Text-node ranges expose each line fragment, including any fragment which
+    /// a viewport would otherwise hide. Check the real laid-out glyph bounds.
+    static func assertTextBounds(in view: WKWebView, context: String) {
+        let result = evaluate("""
+            const m=window.__folioPagedMetrics(), content=document.getElementById('folio-paged-content');
+            const slots=Array.from({length:m.visiblePages},(_,i)=>({
+              left:m.canvasLeft+i*m.stride+m.gutter,
+              right:m.canvasLeft+i*m.stride+m.gutter+m.contentWidth}));
+            const walker=document.createTreeWalker(content,NodeFilter.SHOW_TEXT);
+            let node, lines=0, bad=[];
+            while(node=walker.nextNode()) {
+              if(!node.textContent.trim() || node.parentElement.closest('style,script,template')) continue;
+              const range=document.createRange();range.selectNodeContents(node);
+              for(const r of range.getClientRects()) {
+                if(r.width<0.1 || r.height<0.1 || r.right<=m.canvasLeft || r.left>=m.canvasLeft+m.canvasWidth) continue;
+                lines++;
+                const inside=slots.some(s=>r.left>=s.left-2 && r.right<=s.right+2);
+                if(!inside || r.top<m.top-2 || r.bottom>m.bottom+2)
+                  bad.push({text:node.textContent.slice(0,35),rect:r.toJSON()});
+              }
+            }
+            return JSON.stringify({lines,bad:bad.slice(0,8),metrics:m});
+            """, in: view) as? String
+        guard let result, let data = result.data(using: .utf8),
+              let report = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let lines = report["lines"] as? Int, let bad = report["bad"] as? [[String: Any]] else {
+            fatalError("FAIL paged reader: missing text geometry (\(context))")
+        }
+        if !bad.isEmpty { print("Text bounds (\(context)): \(result)") }
+        expect(lines > 2, "\(context): visible text lines exist")
+        expect(bad.isEmpty, "\(context): every text line remains inside its page's horizontal and vertical margins")
+    }
+
+    @discardableResult
+    static func saveSnapshot(of view: WKWebView, named name: String) -> NSBitmapImageRep {
+        var snapshot: NSImage?
+        var finished = false
+        view.takeSnapshot(with: nil) { image, error in
+            snapshot = image; finished = true
+            if let error { print("Paged snapshot error: \(error)") }
+        }
+        eventually("\(name) snapshot available") { finished }
+        guard let data = snapshot?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else {
+            fatalError("FAIL paged reader: no page bitmap")
+        }
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("build/LayoutSnapshots")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent(name + ".png"))
+        return bitmap
+    }
+
     static func assertRenderedText(in view: WKWebView) {
         let geometry = evaluate("""
             const h = document.querySelector('h1'), r = h.getBoundingClientRect(), s = getComputedStyle(h);
@@ -43,16 +94,7 @@ enum PagedReaderWebKitRegression {
             const h=document.querySelector('h1'),r=h.getBoundingClientRect(),s=getComputedStyle(h);
             return r.width>0 && r.height>0 && r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight && s.visibility==='visible';
             """, in: view) as? Bool) == true, "first heading is laid out inside the visible viewport")
-        var snapshot: NSImage?
-        var finished = false
-        view.takeSnapshot(with: nil) { image, error in
-            snapshot = image; finished = true
-            if let error { print("Paged snapshot error: \(error)") }
-        }
-        eventually("rendered page snapshot available") { finished }
-        guard let data = snapshot?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data) else {
-            fatalError("FAIL paged reader: no page bitmap")
-        }
+        let bitmap = saveSnapshot(of: view, named: "reader-paged-light")
         var ink = 0
         for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
             for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
@@ -61,9 +103,6 @@ enum PagedReaderWebKitRegression {
             }
         }
         expect(ink > 100, "page snapshot contains visible dark text, not an empty white surface")
-        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("build/LayoutSnapshots")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? bitmap.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("reader-paged-light.png"))
     }
 
     static func main() throws {
@@ -82,7 +121,7 @@ enum PagedReaderWebKitRegression {
         let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><rect width='100' height='100' fill='orange'/></svg>"
         try svg.write(to: book.appendingPathComponent("cover.svg"), atomically: true, encoding: .utf8)
         let firstHTML = """
-        <html><head><style>body{max-width:100px;background:red}p{color:red}</style></head><body>
+        <html><head><style>html,body{max-width:100px;background:red;margin:80px;padding:60px}p{color:red}</style></head><body>
         <h1>First chapter</h1><a id='next' href='second.xhtml#paragraph-50'>Next chapter anchor</a>
         <a id='external' href='https://example.invalid/'>External</a>
         <script>document.documentElement.setAttribute('data-book-code','ran')</script>
@@ -114,10 +153,10 @@ enum PagedReaderWebKitRegression {
         }
         let chapterURLs = [alias.appendingPathComponent("first.xhtml"), alias.appendingPathComponent("second.xhtml")]
         var navigated: [URL] = []
-        func configure(_ target: URL = first, font: Double = 19, dark: Bool = false, revision: Int = 1) {
+        func configure(_ target: URL = first, font: Double = 19, dark: Bool = false, revision: Int = 1, spreads: Bool = false) {
             coordinator.configure(root: alias, chapters: chapterURLs, allowedDocuments: chapterURLs,
                 revision: revision, style: EPUBReaderStyle(fontSize: font, dark: dark), target: target,
-                pagination: pagination, onNavigate: { navigated.append($0) })
+                pagination: pagination, spreads: spreads, onNavigate: { navigated.append($0) })
         }
         configure()
         eventually("current chapter creates multiple rendered pages") {
@@ -125,6 +164,7 @@ enum PagedReaderWebKitRegression {
         }
         expect(pagination.location.page == 1 && pagination.location.chapterIndex == 0, "first page and chapter selected")
         assertRenderedText(in: view)
+        assertTextBounds(in: view, context: "single page with book body margins")
         expect(view.configuration.defaultWebpagePreferences.allowsContentJavaScript == false, "book JavaScript disabled")
         expect(!view.configuration.websiteDataStore.isPersistent, "private WebKit data store")
         eventually("relative image rendered") {
@@ -145,10 +185,101 @@ enum PagedReaderWebKitRegression {
         window.setContentSize(NSSize(width: 620, height: 440))
         eventually("resizing recalculates actual column count") { pagination.location.count > oldCount }
         expect(pagination.location.page > 1 && pagination.location.page <= pagination.location.count, "resize retains a reading position")
+        assertTextBounds(in: view, context: "narrow single page")
         let resizedCount = pagination.location.count
         configure(font: 29, dark: true)
         eventually("larger font repaginates the text") { pagination.location.count > resizedCount }
         expect((evaluate("return getComputedStyle(document.documentElement).colorScheme === 'dark'", in: view) as? Bool) == true, "appearance updates without losing chapter")
+        assertTextBounds(in: view, context: "large font in a short window")
+
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        configure(spreads: true)
+        eventually("wide window renders two facing pages") {
+            (evaluate("return window.__folioPagedMetrics().visiblePages", in: view) as? Int) == 2
+        }
+        _ = evaluate("window.__folioPagedGo(0)", in: view)
+        eventually("spread counter includes both pages") { pagination.location.page == 1 && pagination.location.endPage == 2 }
+        assertTextBounds(in: view, context: "two-page spread")
+        saveSnapshot(of: view, named: "reader-paged-spread-light")
+        pagination.move(1)
+        eventually("forward advances a complete spread") { pagination.location.page == 3 && pagination.location.endPage == 4 }
+        pagination.move(-1)
+        eventually("back returns a complete spread") { pagination.location.page == 1 && pagination.location.endPage == 2 }
+
+        // Capture the actual reading character, then verify that changing the
+        // number of pages keeps it in view rather than resetting the chapter.
+        let savedAnchor = evaluate("""
+            window.__folioPagedTarget('paragraph-50',false);
+            const m=window.__folioPagedMetrics();
+            const range=document.caretRangeFromPoint(m.canvasLeft+m.gutter+8,m.top+12);
+            window.__folioTestAnchor=range?.cloneRange();
+            return !!range && document.getElementById('folio-paged-content').contains(range.startContainer);
+            """, in: view) as? Bool
+        expect(savedAnchor == true, "reading character can be captured before changing page layout")
+        configure(spreads: false)
+        eventually("single-page switch preserves the reading character") {
+            (evaluate("""
+                const m=window.__folioPagedMetrics(), r=window.__folioTestAnchor?.getBoundingClientRect();
+                return m.visiblePages===1 && !!r && r.right>=m.canvasLeft+m.gutter-2 &&
+                  r.left<=m.canvasLeft+m.canvasWidth-m.gutter+2 && r.top>=m.top-2 && r.bottom<=m.bottom+2;
+                """, in: view) as? Bool) == true
+        }
+        configure(spreads: true)
+        eventually("two-page preference restored") {
+            (evaluate("return window.__folioPagedMetrics().visiblePages", in: view) as? Int) == 2
+        }
+        window.setContentSize(NSSize(width: 620, height: 440))
+        eventually("two-page preference falls back to one readable page in a narrow window") {
+            (evaluate("return window.__folioPagedMetrics().visiblePages", in: view) as? Int) == 1
+        }
+        assertTextBounds(in: view, context: "spread preference in a narrow window")
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        eventually("widening restores the requested spread") {
+            (evaluate("return window.__folioPagedMetrics().visiblePages", in: view) as? Int) == 2
+        }
+        _ = evaluate("window.__folioPagedGo(100000)", in: view)
+        eventually("last spread includes the last chapter page") { pagination.location.endPage == pagination.location.count }
+        expect(pagination.location.count - pagination.location.page < 2, "last spread does not duplicate preceding pages")
+        pagination.move(1)
+        eventually("next spread at chapter boundary opens the next chapter") {
+            !pagination.location.isLoading && pagination.location.chapterIndex == 1 && pagination.location.page == 1 && pagination.location.endPage == 2
+        }
+        pagination.move(-1)
+        eventually("previous spread at chapter boundary opens the prior chapter's final spread") {
+            !pagination.location.isLoading && pagination.location.chapterIndex == 0 && pagination.location.endPage == pagination.location.count
+        }
+
+        coordinator.select(first)
+        eventually("spread returns to chapter start") { pagination.location.page == 1 }
+        // Inspect the real animated paper overlay while it is folded, and save
+        // a frame for visual review without adding a production test API.
+        let curl = evaluate("""
+            window.__folioPagedTurn(1);
+            await new Promise(resolve=>setTimeout(resolve,130));
+            const overlay=document.querySelector('[data-folio-curl]');
+            const fold=document.querySelector('[data-folio-curl-fold]');
+            return !!overlay && !!fold && overlay.getAttribute('aria-hidden')==='true' &&
+              overlay.hasAttribute('inert') && overlay.dataset.folioCurlCorner==='right' &&
+              getComputedStyle(overlay).pointerEvents==='none' &&
+              document.querySelectorAll('#paragraph-50').length===1;
+            """, in: view) as? Bool
+        if (evaluate("return window.matchMedia('(prefers-reduced-motion: reduce)').matches", in: view) as? Bool) != true {
+            expect(curl == true, "page turn creates an inert triangular paper-fold overlay")
+            saveSnapshot(of: view, named: "reader-paged-corner-fold")
+        }
+        eventually("fold overlay is removed after the turn") {
+            (evaluate("return document.querySelectorAll('[data-folio-curl]').length", in: view) as? Int) == 0
+        }
+        assertTextBounds(in: view, context: "spread after an animated page turn");
+        _ = evaluate("window.__folioPagedGo(0);window.__folioPagedTurn(1);window.__folioPagedTurn(1);window.__folioPagedTurn(-1)", in: view)
+        eventually("rapid opposing turns retain the final requested spread") { pagination.location.page == 3 && pagination.location.endPage == 4 }
+        expect((evaluate("return document.querySelectorAll('[data-folio-curl]').length <= 1", in: view) as? Bool) == true,
+            "rapid turns never stack paper overlays")
+        window.setContentSize(NSSize(width: 620, height: 440))
+        configure(font: 29, dark: true)
+        eventually("reflow removes an unfinished fold") {
+            (evaluate("return document.querySelectorAll('[data-folio-curl]').length === 0 && window.__folioPagedMetrics().visiblePages === 1", in: view) as? Bool) == true
+        }
 
         let firstWrapper = view.url
         let navigationCount = navigated.count
@@ -207,7 +338,64 @@ enum PagedReaderWebKitRegression {
         eventually("RTL pages move toward left-hand columns") {
             (evaluate("return new DOMMatrix(getComputedStyle(document.getElementById('folio-paged-content')).transform).m41 > 0", in: restoredView) as? Bool) == true
         }
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        _ = evaluate("window.__folioPagedSetStyle(29,true,true);window.__folioPagedGo(0)", in: restoredView)
+        eventually("RTL spread presents its first two reading-order pages") {
+            pagination.location.isRightToLeft && pagination.location.page == 1 && pagination.location.endPage == 2 &&
+                (evaluate("return window.__folioPagedMetrics().visiblePages", in: restoredView) as? Int) == 2
+        }
+        assertTextBounds(in: restoredView, context: "large-font RTL spread")
+        saveSnapshot(of: restoredView, named: "reader-paged-spread-rtl-dark")
+        _ = evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))", in: restoredView)
+        eventually("left arrow advances an RTL spread") { pagination.location.page == 3 && pagination.location.endPage == 4 }
+
+        // A three-page chapter makes the final unpaired page deterministic.
+        // This changes only the test DOM; source preservation is checked below.
+        _ = evaluate("""
+            document.documentElement.dir='ltr';
+            const content=document.getElementById('folio-paged-content');
+            content.innerHTML='<p>First page.</p><p style="break-before:column">Second page.</p><p style="break-before:column">Third page.</p>';
+            window.__folioPagedSetStyle(19,false,true);window.__folioPagedGo(100000);
+            """, in: restoredView)
+        eventually("odd chapter ends with one page in a two-page spread") {
+            pagination.location.count == 3 && pagination.location.page == 3 && pagination.location.endPage == 3
+        }
+        expect((evaluate("""
+            const content=document.getElementById('folio-paged-content');
+            const visible=Array.from(content.querySelectorAll('p')).filter(p=>{
+              const r=p.getBoundingClientRect();return r.right>0 && r.left<innerWidth;
+            }).map(p=>p.textContent).join(' ');
+            return visible.includes('Third page.') && !visible.includes('Second page.');
+            """, in: restoredView) as? Bool) == true, "unpaired final page leaves the other page blank without repeating text")
         EPUBPagedReader.dismantleNSView(restoredView, coordinator: restoredCoordinator)
+
+        let reducedCoordinator = EPUBPagedReader.Coordinator()
+        let reducedPagination = ReaderPaginationController()
+        let reducedView = EPUBPagedReader.makeWebView(coordinator: reducedCoordinator)
+        reducedView.configuration.userContentController.addUserScript(WKUserScript(source: """
+            const originalMatchMedia=window.matchMedia.bind(window);
+            window.matchMedia=value=>{
+              const query=originalMatchMedia(value);
+              if(value.includes('prefers-reduced-motion')) Object.defineProperty(query,'matches',{get:()=>true});
+              return query;
+            };
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        reducedView.frame = restoredView.frame
+        window.contentView = reducedView
+        reducedCoordinator.configure(root: alias, chapters: chapterURLs, allowedDocuments: chapterURLs, revision: 1,
+            style: EPUBReaderStyle(fontSize: 19, dark: false), target: first, pagination: reducedPagination,
+            spreads: true, onNavigate: { _ in })
+        eventually("reduced-motion reader is ready") { !reducedPagination.location.isLoading && reducedPagination.location.count > 3 }
+        let reduced = evaluate("""
+            window.__folioPagedTurn(1);
+            const content=document.getElementById('folio-paged-content');
+            return window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+              document.querySelectorAll('[data-folio-curl]').length===0 &&
+              getComputedStyle(content).transitionDuration.split(',').every(value=>parseFloat(value)===0);
+            """, in: reducedView) as? Bool
+        expect(reduced == true, "reduced motion changes pages without a fold or sliding text")
+        eventually("reduced motion still advances by two pages") { reducedPagination.location.page == 3 && reducedPagination.location.endPage == 4 }
+        EPUBPagedReader.dismantleNSView(reducedView, coordinator: reducedCoordinator)
         let outside = root.appendingPathComponent("outside.xhtml")
         try "<p>Outside</p>".write(to: outside, atomically: true, encoding: .utf8)
         do {
@@ -219,7 +407,7 @@ enum PagedReaderWebKitRegression {
         expect(!remaining.contains { $0.lastPathComponent.hasPrefix(".folio-paged-") }, "closing removes all temporary wrappers")
         let afterFirst = try Data(contentsOf: first), afterSecond = try Data(contentsOf: second)
         expect(afterFirst == originalFirst && afterSecond == originalSecond, "pagination leaves source chapters unchanged")
-        print("PASS: \(assertions) paged reader WebKit checks (viewport pages, keyboard/swipe, resize/font reflow, chapter boundaries/anchors, relative images, script/link policy, revision and cleanup)")
+        print("PASS: \(assertions) paged reader WebKit checks (text margins, single/two-page and RTL spreads, narrow reflow, odd final pages, corner folds/reduced motion, keyboard/swipe, chapter anchors, source and script safety)")
     }
 }
 #endif

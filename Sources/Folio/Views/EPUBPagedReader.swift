@@ -3,14 +3,16 @@ import WebKit
 
 struct ReaderPageLocation: Equatable {
     var page = 1
+    var endPage = 1
     var count = 1
+    var visiblePages = 1
     var chapterIndex = 0
     var chapterCount = 0
     var isLoading = true
     var isRightToLeft = false
     var error: String?
     var canGoBack: Bool { !isLoading && error == nil && (page > 1 || chapterIndex > 0) }
-    var canGoForward: Bool { !isLoading && error == nil && (page < count || chapterIndex + 1 < chapterCount) }
+    var canGoForward: Bool { !isLoading && error == nil && (endPage < count || chapterIndex + 1 < chapterCount) }
 }
 
 @MainActor
@@ -34,7 +36,7 @@ final class ReaderPaginationController: ObservableObject {
     }
 }
 
-/// One viewport-sized page, reflowed by WebKit's native CSS column layout.
+/// A page or spread, reflowed by WebKit's native CSS column layout.
 /// Only the current chapter is loaded; the boundary arrows continue the spine.
 struct EPUBPagedReader: NSViewRepresentable {
     let url: URL
@@ -42,6 +44,7 @@ struct EPUBPagedReader: NSViewRepresentable {
     let chapterURLs: [URL]
     let revision: Int
     let readerStyle: EPUBReaderStyle
+    var spreads = false
     let allowedDocuments: [URL]
     let pagination: ReaderPaginationController
     let onNavigate: (URL) -> Void
@@ -54,6 +57,8 @@ struct EPUBPagedReader: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "folioPages")
+        configuration.userContentController.addUserScript(WKUserScript(source: PagedReaderCurlScript.source,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.addUserScript(WKUserScript(source: PagedReaderDocumentBuilder.clientScript,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -67,7 +72,7 @@ struct EPUBPagedReader: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.configure(root: rootURL, chapters: chapterURLs, allowedDocuments: allowedDocuments,
-            revision: revision, style: readerStyle, target: url, pagination: pagination, onNavigate: onNavigate)
+            revision: revision, style: readerStyle, target: url, pagination: pagination, spreads: spreads, onNavigate: onNavigate)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -88,6 +93,7 @@ struct EPUBPagedReader: NSViewRepresentable {
         private var allowedPaths = Set<String>()
         private var revision = -1
         private var style = EPUBReaderStyle(fontSize: 19, dark: false)
+        private var spreads = false
         private var target: URL?
         private var output: PagedReaderDocumentBuilder.Output?
         private var navigation: WKNavigation?
@@ -101,14 +107,16 @@ struct EPUBPagedReader: NSViewRepresentable {
 
         func configure(root: URL, chapters: [URL], allowedDocuments: [URL], revision: Int,
                        style: EPUBReaderStyle, target: URL, pagination: ReaderPaginationController,
+                       spreads: Bool = false,
                        onNavigate: @escaping (URL) -> Void) {
             let rebuild = self.root.map(ReaderDocumentBuilder.canonicalPath) != ReaderDocumentBuilder.canonicalPath(root) || self.revision != revision
-            let styleChanged = self.style != style
+            let styleChanged = self.style != style || self.spreads != spreads
             self.root = root
             self.chapters = chapters
             self.allowedPaths = Set(allowedDocuments.map(ReaderDocumentBuilder.canonicalPath))
             self.revision = revision
             self.style = style
+            self.spreads = spreads
             self.pagination = pagination
             self.onNavigate = onNavigate
             pagination.owner = self
@@ -181,8 +189,8 @@ struct EPUBPagedReader: NSViewRepresentable {
         }
 
         private func applyStyle() {
-            webView?.callAsyncJavaScript("window.__folioPagedSetStyle(font, dark)",
-                arguments: ["font": style.fontSize, "dark": style.dark], in: nil, in: .defaultClient, completionHandler: nil)
+            webView?.callAsyncJavaScript("window.__folioPagedSetStyle(font, dark, spreads)",
+                arguments: ["font": style.fontSize, "dark": style.dark, "spreads": spreads], in: nil, in: .defaultClient, completionHandler: nil)
         }
 
         private func applyTarget() {
@@ -244,9 +252,13 @@ struct EPUBPagedReader: NSViewRepresentable {
                 publish()
             case "position":
                 guard let page = body["page"] as? Int, let count = body["count"] as? Int,
-                      page >= 1, page <= count, count < 1_000_000 else { return }
+                      let endPage = body["endPage"] as? Int, let visiblePages = body["visiblePages"] as? Int,
+                      page >= 1, page <= endPage, endPage <= count, count < 1_000_000,
+                      visiblePages == 1 || visiblePages == 2, endPage - page < visiblePages else { return }
                 location.page = page
+                location.endPage = endPage
                 location.count = count
+                location.visiblePages = visiblePages
                 location.isRightToLeft = body["rtl"] as? Bool ?? false
                 location.chapterIndex = chapterIndex(output.sourceURL)
                 location.chapterCount = chapters.count

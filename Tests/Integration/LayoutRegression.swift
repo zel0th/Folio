@@ -158,11 +158,11 @@ private final class LayoutRegressionDriver: ObservableObject {
         // Scripts/test.sh isolates preferences before this process starts.
         // Changing CFFIXED_USER_HOME here would be too late if AppKit has
         // already initialized its defaults domain while creating the App.
-        // These overrides are volatile. No AppPreferences property is written;
-        // the real reader selects paged mode without changing user defaults.
+        // Initial overrides are volatile. Later spread changes exercise the
+        // real preference binding only inside this disposable app's domain.
         UserDefaults.standard.setVolatileDomain([
             "folio.language": "ru", "folio.appearance": "auto",
-            "folio.readerLayout": "paged", "folio.syntaxTheme": "auto",
+            "folio.readerLayout": "paged", "folio.readerPageSpread": false, "folio.syntaxTheme": "auto",
             "excludedBookPaths": [String](), "ApplePersistenceIgnoreState": true,
             "NSQuitAlwaysKeepsWindows": false, "NSShouldRestoreWindows": false,
         ], forName: UserDefaults.argumentDomain)
@@ -298,8 +298,12 @@ private final class LayoutRegressionDriver: ObservableObject {
             }
             editor.readerShowsChapters = cycle % 2 == 0
             editor.readerFontSize = cycle % 2 == 0 ? 15 : 27
+            AppPreferences.shared.readerPageSpread = cycle % 3 != 0
             editor.workspaceTab = "reader"
             try await settle(180)
+            if cycle == 2 || cycle == 5 {
+                try await captureContent(of: window, name: "reader-spread-controls-\(cycle)")
+            }
             editor.workspaceTab = "metadata"
             try await settle()
             try require(editor.errorMessage == nil, "Editor preview produced an error")

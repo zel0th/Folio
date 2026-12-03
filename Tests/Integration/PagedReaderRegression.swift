@@ -21,7 +21,10 @@ enum PagedReaderRegression {
         let output = try PagedReaderDocumentBuilder.build(rootURL: root.appendingPathComponent("Book"), sourceURL: source, style: style, token: "document-check")
         let wrapper = try String(contentsOf: output.wrapperURL, encoding: .utf8)
         expect(output.wrapperURL.deletingLastPathComponent() == source.deletingLastPathComponent(), "wrapper keeps relative asset base")
-        expect(wrapper.contains(original), "UTF-16 text, direction, links, anchors, and assets preserved")
+        expect(wrapper.contains(ReaderDocumentBuilder.escape(original)), "UTF-16 text, direction, links, anchors, and assets preserved in inert source payload")
+        expect(wrapper.components(separatedBy: "<html").count == 2 && wrapper.components(separatedBy: "<body").count == 2,
+            "book html and body cannot merge layout attributes into the reader shell")
+        expect(!wrapper.contains("<script>window.hostile"), "original script markup stays inert before isolated-world parsing")
         expect(wrapper.contains("data-folio-font=\"36.0\"") && wrapper.contains("data-folio-dark=\"1\""), "font size is bounded and appearance recorded")
         expect(wrapper.contains("script-src 'none'") && wrapper.contains("connect-src 'none'") && wrapper.contains("frame-src 'none'") && wrapper.contains("base-uri 'none'"), "generated document blocks book scripts, network, frames, and base overrides")
         let afterBuild = try Data(contentsOf: source)

@@ -47,7 +47,7 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
 "$TEST_ROOT/reader-tests"
 
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift \
+    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderCurlScript.swift \
     Tests/Integration/PagedReaderRegression.swift -o "$TEST_ROOT/paged-document-tests"
 "$TEST_ROOT/paged-document-tests"
 
@@ -57,7 +57,7 @@ swiftc -D FOLIO_READER_WEBKIT_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH
 "$TEST_ROOT/reader-webkit-tests"
 
 swiftc -D FOLIO_PAGED_READER_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift \
+    Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderCurlScript.swift \
     Sources/Folio/Views/EPUBPagedReader.swift Tests/Integration/PagedReaderWebKitRegression.swift \
     -o "$TEST_ROOT/paged-reader-tests"
 "$TEST_ROOT/paged-reader-tests"
