@@ -64,6 +64,7 @@ struct ReaderView: View {
                                         chapterURLs: chapters.map { root.appendingPathComponent($0.id) },
                                         revision: editor.previewRevision,
                                         readerStyle: EPUBReaderStyle(fontSize: editor.readerFontSize, dark: colorScheme == .dark),
+                                        spreads: preferences.readerPageSpread,
                                         allowedDocuments: allDocuments.map { root.appendingPathComponent($0.id) },
                                         pagination: pagination, onNavigate: navigate)
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
@@ -97,9 +98,15 @@ struct ReaderView: View {
             if isPaged {
                 Divider()
                 HStack {
-                    Text(LFormat("Страница %d из %d в главе", pagination.location.page, pagination.location.count))
-                    Spacer()
-                    Text(L("← → · Пробел · Жест трекпада")).foregroundStyle(.secondary)
+                    Text(pageStatus).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+                    Spacer(minLength: 12)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 18) {
+                            Text(L("← → · Пробел · Жест трекпада")).foregroundStyle(.secondary).fixedSize()
+                            pageLayoutPicker
+                        }
+                        pageLayoutPicker
+                    }
                 }.font(.caption).monospacedDigit().padding(.horizontal, 18).padding(.vertical, 9)
             }
         }
@@ -113,6 +120,28 @@ struct ReaderView: View {
             if !allDocuments.contains(where: { $0.id == editor.readerPath }) { editor.readerPath = chapters.first?.id ?? "" }
             updateTitles()
         }
+    }
+
+    private var pageStatus: String {
+        let location = pagination.location
+        if location.endPage > location.page {
+            return LFormat("Страницы %d–%d из %d в главе", location.page, location.endPage, location.count)
+        }
+        return LFormat("Страница %d из %d в главе", location.page, location.count)
+    }
+
+    private var pageLayoutPicker: some View {
+        Picker(L("Страниц в развороте"), selection: $preferences.readerPageSpread) {
+            Label(L("Одна страница"), systemImage: "rectangle").tag(false)
+            Label(L("Две страницы"), systemImage: "rectangle.split.2x1").tag(true)
+        }
+        .labelStyle(.iconOnly)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .frame(width: 90)
+        .accessibilityIdentifier("readerPageSpread")
+        .help(L("Одна страница или разворот. В узком окне разворот временно заменяется одной страницей."))
     }
 
     private func select(_ path: String) { editor.readerPath = path; editor.readerFragment = nil }
