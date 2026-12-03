@@ -14,7 +14,18 @@ enum PagedReaderWebKitRegression {
         guard condition() else { fatalError("FAIL paged reader: \(message)") }
     }
     static func pump(_ seconds: TimeInterval = 0.05) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        // A standalone runner owns AppKit's event dispatch as well as the run
+        // loop. Without it, WindowServer visibility events remain queued and
+        // WebKit correctly treats an apparently ordered window as hidden.
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            for _ in 0..<32 {
+                guard let event = NSApplication.shared.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) else { break }
+                NSApplication.shared.sendEvent(event)
+            }
+            NSApplication.shared.updateWindows()
+            RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.005)))
+        } while Date() < deadline
     }
     static func eventually(_ message: String, timeout: TimeInterval = 20, _ predicate: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
@@ -107,7 +118,8 @@ enum PagedReaderWebKitRegression {
 
     static func main() throws {
         setbuf(stdout, nil)
-        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.finishLaunching()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Folio-Paged-Tests-\(UUID().uuidString)")
         let book = root.appendingPathComponent("Book", isDirectory: true)
         let alias = root.appendingPathComponent("Alias", isDirectory: true)
@@ -289,6 +301,8 @@ enum PagedReaderWebKitRegression {
         eventually("spread returns to chapter start") { pagination.location.page == 1 }
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
+        pump(0.2)
+        print("Paged animation window: visible=\(window.isVisible), occlusion=\(window.occlusionState.rawValue), active=\(NSApplication.shared.isActive)")
         _ = evaluate("""
             if(document.fonts) await document.fonts.ready;
             await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
