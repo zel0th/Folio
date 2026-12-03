@@ -83,6 +83,8 @@ enum PagedReaderDocumentBuilder {
           max-width:100% !important; max-height:var(--folio-height,500px) !important;
           height:auto !important; object-fit:contain; break-inside:avoid; }
         .folio-paged-content table { table-layout:fixed !important; width:100% !important; }
+        /* Fixed column/cell widths can force a table beyond its own 100% width. */
+        .folio-paged-content :is(col,colgroup,th,td) { width:auto !important; }
         .folio-paged-content :is(td,th) { white-space:normal !important; }
         .folio-paged-content :is(pre,code) { white-space:pre-wrap !important; }
         .folio-paged-content a { color:var(--folio-link,#a84700) !important; }
