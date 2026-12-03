@@ -116,7 +116,7 @@ enum PagedReaderDocumentBuilder {
       const endPage = () => Math.min(count,page + visiblePages);
       const announce = () => send({type:'position',page:page + 1,endPage:endPage(),count,visiblePages,rtl});
       const alignedPage = target => Math.floor(Math.max(0,Math.min(count - 1,Math.floor(target))) / visiblePages) * visiblePages;
-      const go = (target, animated = false) => {
+      const go = (target, animated = false, preservingAnchor = false) => {
         if (!Number.isFinite(target)) return;
         const next = alignedPage(target), direction = Math.sign(next - page);
         if (animated && direction && !reducedMotion.matches) {
@@ -130,7 +130,7 @@ enum PagedReaderDocumentBuilder {
         content.style.transform = `translateX(${(rtl ? 1 : -1) * page * stride}px)`;
         window.scrollTo(0,0);
         announce();
-        if (ready) readingAnchor = capture() || readingAnchor;
+        if (ready && !preservingAnchor) readingAnchor = capture();
       };
       const capture = () => {
         if (!ready) return null;
@@ -148,8 +148,12 @@ enum PagedReaderDocumentBuilder {
         }
         return null;
       };
+      // A reflow can put the reading character halfway down a new spread.
+      // Keep that same character through repeated slider/resize updates instead
+      // of recapturing each new first line and drifting backward a page at a time.
+      const retainedAnchor = () => readingAnchor?.startContainer.isConnected ? readingAnchor : capture();
       const rectPage = (rect, offset = 0) => Math.floor(((rtl ? canvasLeft + canvasWidth - gutter - rect.right : rect.left - canvasLeft - gutter) + offset + 1) / stride);
-      const layout = (anchor = capture() || readingAnchor) => {
+      const layout = (anchor = retainedAnchor()) => {
         window.__folioPagedCancelCurl?.();
         const progress = count > 1 ? page / (count - 1) : 0;
         const width = Math.max(1,window.innerWidth), height = Math.max(1,window.innerHeight);
@@ -193,9 +197,9 @@ enum PagedReaderDocumentBuilder {
           const rect = anchor.getBoundingClientRect();
           if (Number.isFinite(rect.left)) target = rectPage(rect);
         }
-        go(target);
+        go(target,false,true);
         ready = true;
-        readingAnchor = capture() || readingAnchor;
+        readingAnchor = anchor?.startContainer.isConnected ? anchor : capture();
       };
       const applyStyle = (font,dark) => {
         const style = document.documentElement.style;
@@ -207,7 +211,7 @@ enum PagedReaderDocumentBuilder {
         style.colorScheme = dark ? 'dark' : 'light';
       };
       window.__folioPagedSetStyle = (font,dark,twoPages = false) => {
-        const anchor = capture() || readingAnchor; spreads = !!twoPages; applyStyle(font,dark); layout(anchor);
+        const anchor = retainedAnchor(); spreads = !!twoPages; applyStyle(font,dark); layout(anchor);
       };
       window.__folioPagedGo = (target,animated = false) => { go(target,animated); return page + 1; };
       window.__folioPagedTarget = (fragment,last,progress = null) => {

@@ -33,7 +33,7 @@ enum PagedReaderWebKitRegression {
 
     /// Text-node ranges expose each line fragment, including any fragment which
     /// a viewport would otherwise hide. Check the real laid-out glyph bounds.
-    static func assertTextBounds(in view: WKWebView, context: String) {
+    static func assertTextBounds(in view: WKWebView, context: String, minimumLines: Int = 3) {
         let result = evaluate("""
             const m=window.__folioPagedMetrics(), content=document.getElementById('folio-paged-content');
             const slots=Array.from({length:m.visiblePages},(_,i)=>({
@@ -60,7 +60,7 @@ enum PagedReaderWebKitRegression {
             fatalError("FAIL paged reader: missing text geometry (\(context))")
         }
         if !bad.isEmpty { print("Text bounds (\(context)): \(result)") }
-        expect(lines > 2, "\(context): visible text lines exist")
+        expect(lines >= minimumLines, "\(context): visible text lines exist")
         expect(bad.isEmpty, "\(context): every text line remains inside its page's horizontal and vertical margins")
     }
 
@@ -137,6 +137,18 @@ enum PagedReaderWebKitRegression {
         let coordinator = EPUBPagedReader.Coordinator()
         let pagination = ReaderPaginationController()
         let view = EPUBPagedReader.makeWebView(coordinator: coordinator)
+        // Exercise both accessibility paths regardless of the CI host's own
+        // Reduce Motion preference. A separate reader below forces it on.
+        view.configuration.userContentController.addUserScript(WKUserScript(source: """
+            (()=>{
+              const nativeMatchMedia=window.matchMedia.bind(window);
+              window.matchMedia=value=>{
+                const query=nativeMatchMedia(value);
+                if(value.includes('prefers-reduced-motion')) Object.defineProperty(query,'matches',{get:()=>false});
+                return query;
+              };
+            })();
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         view.frame = NSRect(x: 0, y: 0, width: 900, height: 650)
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -228,6 +240,30 @@ enum PagedReaderWebKitRegression {
         eventually("two-page preference restored") {
             (evaluate("return window.__folioPagedMetrics().visiblePages", in: view) as? Int) == 2
         }
+        expect((evaluate("""
+            window.__folioPagedGo(2);
+            const m=window.__folioPagedMetrics(), content=document.getElementById('folio-paged-content');
+            const lineHeight=parseFloat(getComputedStyle(content).lineHeight);
+            const range=document.caretRangeFromPoint(m.canvasLeft+m.gutter+8,m.top+lineHeight*.55);
+            if(!range || !content.contains(range.startContainer)) return false;
+            if(range.startContainer.nodeType===Node.TEXT_NODE && range.startOffset<range.startContainer.length)
+              range.setEnd(range.startContainer,range.startOffset+1);
+            window.__folioRepeatedFontAnchor=range.cloneRange();
+            return true;
+            """, in: view) as? Bool) == true, "reading character captured before repeated font changes")
+        for font in 20...30 {
+            configure(font: Double(font), spreads: true)
+            eventually("font \(font) preserves the original reading character through repeated reflow") {
+                (evaluate("""
+                    const m=window.__folioPagedMetrics(), content=document.getElementById('folio-paged-content');
+                    const r=window.__folioRepeatedFontAnchor?.getBoundingClientRect();
+                    const inPage=!!r && Array.from({length:m.visiblePages},(_,i)=>m.canvasLeft+i*m.stride+m.gutter)
+                      .some(left=>r.left>=left-2 && r.right<=left+m.contentWidth+2);
+                    return parseFloat(getComputedStyle(content).fontSize)===\(font) && inPage && r.top>=m.top-2 && r.bottom<=m.bottom+2;
+                    """, in: view) as? Bool) == true
+            }
+        }
+        configure(spreads: true)
         window.setContentSize(NSSize(width: 620, height: 440))
         eventually("two-page preference falls back to one readable page in a narrow window") {
             (evaluate("return window.__folioPagedMetrics().visiblePages", in: view) as? Int) == 1
@@ -263,10 +299,10 @@ enum PagedReaderWebKitRegression {
               getComputedStyle(overlay).pointerEvents==='none' &&
               document.querySelectorAll('#paragraph-50').length===1;
             """, in: view) as? Bool
-        if (evaluate("return window.matchMedia('(prefers-reduced-motion: reduce)').matches", in: view) as? Bool) != true {
-            expect(curl == true, "page turn creates an inert triangular paper-fold overlay")
-            saveSnapshot(of: view, named: "reader-paged-corner-fold")
-        }
+        expect((evaluate("return window.matchMedia('(prefers-reduced-motion: reduce)').matches", in: view) as? Bool) == false,
+            "normal-motion test is independent of the host accessibility preference")
+        expect(curl == true, "page turn creates an inert triangular paper-fold overlay")
+        saveSnapshot(of: view, named: "reader-paged-corner-fold")
         eventually("fold overlay is removed after the turn") {
             (evaluate("return document.querySelectorAll('[data-folio-curl]').length", in: view) as? Int) == 0
         }
@@ -349,6 +385,42 @@ enum PagedReaderWebKitRegression {
         _ = evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))", in: restoredView)
         eventually("left arrow advances an RTL spread") { pagination.location.page == 3 && pagination.location.endPage == 4 }
 
+        // Book styles frequently prescribe screen-wide headings, tables or
+        // preformatted lines. Verify every resulting page, not just paragraphs.
+        _ = evaluate("""
+            document.documentElement.dir='ltr';
+            const content=document.getElementById('folio-paged-content');
+            content.innerHTML=`
+              <h2 style="white-space:nowrap;width:1600px">${'UnbrokenHeading'.repeat(12)}</h2>
+              <div style="width:1800px;min-width:1500px;margin:40px 160px;padding:0 90px;position:relative;left:120px">
+                ${'An oversized book container must reflow inside the page margins. '.repeat(7)}
+              </div>
+              <table style="width:1700px;min-width:1600px"><tbody><tr>
+                <th style="width:900px;white-space:nowrap">${'WideHeading'.repeat(10)}</th>
+                <th style="width:900px;white-space:nowrap">${'SecondHeading'.repeat(10)}</th>
+              </tr><tr>
+                <td style="white-space:nowrap">${'UnbrokenTableValue'.repeat(13)}</td>
+                <td style="white-space:nowrap">${'OtherTableValue'.repeat(13)}</td>
+              </tr></tbody></table>
+              <pre style="width:1800px;white-space:pre">${'unbroken_preformatted_text_'.repeat(24)}</pre>
+              <p>End of the oversized-content fixture.</p>`;
+            window.__folioPagedSetStyle(19,false,true);window.__folioPagedGo(0);
+            """, in: restoredView)
+        for (width, height, font, spreads) in [(1040.0, 700.0, 19, true), (620.0, 440.0, 29, false)] {
+            window.setContentSize(NSSize(width: width, height: height))
+            _ = evaluate("window.__folioPagedSetStyle(\(font),false,\(spreads));window.__folioPagedGo(0)", in: restoredView)
+            eventually("oversized-content fixture finishes resizing") {
+                (evaluate("return window.__folioPagedMetrics().width === \(Int(width)) && window.__folioPagedMetrics().visiblePages === \(spreads ? 2 : 1)", in: restoredView) as? Bool) == true
+            }
+            let pages = evaluate("return window.__folioPagedMetrics().count", in: restoredView) as? Int ?? 0
+            expect(pages > 1 && pages < 40, "oversized content produces a bounded number of pages")
+            for page in stride(from: 0, to: pages, by: spreads ? 2 : 1) {
+                _ = evaluate("window.__folioPagedGo(\(page))", in: restoredView)
+                assertTextBounds(in: restoredView, context: "oversized elements, \(spreads ? "spread" : "large-font single"), page \(page + 1)", minimumLines: 1)
+            }
+        }
+        window.setContentSize(NSSize(width: 1040, height: 700))
+
         // A three-page chapter makes the final unpaired page deterministic.
         // This changes only the test DOM; source preservation is checked below.
         _ = evaluate("""
@@ -358,7 +430,8 @@ enum PagedReaderWebKitRegression {
             window.__folioPagedSetStyle(19,false,true);window.__folioPagedGo(100000);
             """, in: restoredView)
         eventually("odd chapter ends with one page in a two-page spread") {
-            pagination.location.count == 3 && pagination.location.page == 3 && pagination.location.endPage == 3
+            pagination.location.count == 3 && pagination.location.page == 3 && pagination.location.endPage == 3 &&
+                pagination.location.visiblePages == 2
         }
         expect((evaluate("""
             const content=document.getElementById('folio-paged-content');

@@ -45,13 +45,16 @@ enum PagedReaderCurlScript {
         const walker = document.createTreeWalker(content,NodeFilter.SHOW_ELEMENT);
         let elements = 0;
         while (walker.nextNode()) if (++elements > 2400) return null;
+        const originals = content.querySelectorAll('[id]');
+        // Some EPUB generators put an ID on every word. Copying all computed
+        // declarations for those nodes would outweigh this short transition.
+        if (originals.length > 128) return null;
         const bounds = content.getBoundingClientRect();
         const clone = content.cloneNode(true);
         clone.removeAttribute('id');
         clone.setAttribute('data-folio-curl-content','');
         clone.setAttribute('aria-hidden','true');
         clone.setAttribute('inert','');
-        const originals = content.querySelectorAll('[id]');
         const copied = clone.querySelectorAll('[id]');
         // ID selectors stop matching after sanitization. Preserve those few
         // elements' computed appearance without visiting every text element.
@@ -98,8 +101,8 @@ enum PagedReaderCurlScript {
         const oldText = snapshot(content,rect,clipRect);
         if (!oldText) return false;
         const version = generation;
-        const dark = document.documentElement.dataset.folioDark === '1' ||
-          getComputedStyle(document.documentElement).colorScheme === 'dark';
+        const scheme = getComputedStyle(document.documentElement).colorScheme;
+        const dark = scheme === 'dark' || (scheme !== 'light' && document.documentElement.dataset.folioDark === '1');
         const background = getComputedStyle(document.documentElement).getPropertyValue('--folio-background').trim() || (dark ? '#202020' : '#fbfaf7');
         const layer = makeLayer('folio-reader-curl-layer',{position:'fixed',inset:'0',overflow:'hidden',
           'z-index':'2147483646',contain:'strict',isolation:'isolate'});
