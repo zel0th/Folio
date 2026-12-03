@@ -287,21 +287,55 @@ enum PagedReaderWebKitRegression {
 
         coordinator.select(first)
         eventually("spread returns to chapter start") { pagination.location.page == 1 }
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate()
+        _ = evaluate("""
+            if(document.fonts) await document.fonts.ready;
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            await new Promise(resolve=>setTimeout(resolve,200));
+            window.__folioPagedGo(0);
+            """, in: view)
         // Inspect the real animated paper overlay while it is folded, and save
         // a frame for visual review without adding a production test API.
-        let curl = evaluate("""
+        let curlReport = evaluate("""
+            const errors=[];
+            const onError=event=>errors.push(String(event.error || event.message));
+            window.addEventListener('error',onError);
+            const content=document.getElementById('folio-paged-content');
+            const hook=window.__folioPagedCurl;
+            let hookResult=null, hookError=null;
+            window.__folioPagedCurl=options=>{
+              try {hookResult=hook(options);return hookResult;}
+              catch(error) {hookError=String(error);throw error;}
+            };
             window.__folioPagedTurn(1);
+            const immediateCount=document.querySelectorAll('[data-folio-curl]').length;
             await new Promise(resolve=>setTimeout(resolve,130));
             const overlay=document.querySelector('[data-folio-curl]');
             const fold=document.querySelector('[data-folio-curl-fold]');
-            return !!overlay && !!fold && overlay.getAttribute('aria-hidden')==='true' &&
+            const valid=!!overlay && !!fold && overlay.getAttribute('aria-hidden')==='true' &&
               overlay.hasAttribute('inert') && overlay.dataset.folioCurlCorner==='right' &&
               getComputedStyle(overlay).pointerEvents==='none' &&
               document.querySelectorAll('#paragraph-50').length===1;
-            """, in: view) as? Bool
+            window.__folioPagedCurl=hook;
+            window.removeEventListener('error',onError);
+            return JSON.stringify({valid,hookType:typeof hook,hookResult,hookError,errors,
+              motion:window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+              visibility:document.visibilityState,metrics:window.__folioPagedMetrics(),
+              contentElements:content.querySelectorAll('*').length,contentIDs:content.querySelectorAll('[id]').length,
+              immediateCount,overlayCount:document.querySelectorAll('[data-folio-curl]').length,
+              overlayAria:overlay?.getAttribute('aria-hidden'),inert:overlay?.hasAttribute('inert'),
+              corner:overlay?.dataset.folioCurlCorner,progress:overlay?.dataset.folioCurlProgress,
+              pointerEvents:overlay ? getComputedStyle(overlay).pointerEvents : null,
+              duplicateAnchorCount:document.querySelectorAll('#paragraph-50').length,
+              foldPoints:fold?.getAttribute('points')});
+            """, in: view) as? String
+        print("Paged corner-fold rendering: \(curlReport ?? "missing report")")
+        let curlData = curlReport?.data(using: .utf8)
+        let curl = curlData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         expect((evaluate("return window.matchMedia('(prefers-reduced-motion: reduce)').matches", in: view) as? Bool) == false,
             "normal-motion test is independent of the host accessibility preference")
-        expect(curl == true, "page turn creates an inert triangular paper-fold overlay")
+        expect(curl?["valid"] as? Bool == true, "page turn creates an inert triangular paper-fold overlay")
         saveSnapshot(of: view, named: "reader-paged-corner-fold")
         eventually("fold overlay is removed after the turn") {
             (evaluate("return document.querySelectorAll('[data-folio-curl]').length", in: view) as? Int) == 0
