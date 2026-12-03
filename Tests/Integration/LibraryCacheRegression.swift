@@ -5,6 +5,13 @@ private func require(_ condition: @autoclosure () throws -> Bool, _ message: Str
     if try !condition() { fatalError(message) }
 }
 
+private final class ScanProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Int] = []
+    func append(_ value: Int) { lock.lock(); defer { lock.unlock() }; values.append(value) }
+    var counts: [Int] { lock.lock(); defer { lock.unlock() }; return values }
+}
+
 @main
 struct LibraryCacheRegression {
     static func main() async throws {
@@ -84,8 +91,66 @@ struct LibraryCacheRegression {
         }
         try require(concurrent.reduce(0, { $0 + $1.parsedFiles }) == 1, "Concurrent refreshes share parsed result")
         try require(concurrent.allSatisfy { $0.books.count == count }, "Concurrent refreshes return complete catalogs")
-        let cacheFiles = try fm.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil)
-        try require(cacheFiles.count == 1 && cacheFiles[0].pathExtension == "plist", "One cache index per library")
+        let cacheFiles = try fm.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "plist" }
+        try require(cacheFiles.count == 1, "One metadata index per library")
+        let coverFolder = cacheFiles[0].deletingPathExtension().appendingPathExtension("covers")
+        let imageFiles = try fm.contentsOfDirectory(atPath: coverFolder.path)
+        try require(imageFiles.count == 1, "Identical covers are stored only once")
+        var index = try PropertyListSerialization.propertyList(from: Data(contentsOf: cacheFiles[0]), format: nil) as! [String: Any]
+        let entries = index["entries"] as! [String: [String: Any]]
+        try require((index["version"] as? Int) == 2 && entries.values.allSatisfy { $0["coverData"] == nil && $0["coverName"] != nil }, "Index contains only thumbnail references, not image payloads")
+
+        // Construct the previous on-disk format and prove migration does not
+        // reopen every EPUB or discard covers after an application update.
+        index["version"] = 1
+        index["entries"] = try entries.mapValues { entry -> [String: Any] in
+            var legacy = entry
+            if let name = legacy.removeValue(forKey: "coverName") as? String {
+                legacy["coverData"] = try Data(contentsOf: coverFolder.appendingPathComponent(name))
+            }
+            return legacy
+        }
+        try PropertyListSerialization.data(fromPropertyList: index, format: .binary, options: 0).write(to: cacheFiles[0])
+        try fm.removeItem(at: coverFolder)
+        let migrated = LibraryCatalogCache(cacheDirectory: cacheDirectory)
+        let migratedBooks = await migrated.startupSnapshot(in: library)
+        let migratedScan = await migrated.scan(library)
+        try require(migratedBooks.count == count && migratedBooks.first?.coverData != nil, "Legacy catalog migrates metadata and separate covers")
+        try require(migratedScan.parsedFiles == 0 && migratedScan.cacheHits == count, "Migration never reparses unchanged EPUBs")
+
+        // A provisional startup snapshot remains useful even while the volume
+        // is unavailable. The verified API continues to reject missing files.
+        let offlineLibrary = root.appendingPathComponent("Books-offline")
+        try fm.moveItem(at: library, to: offlineLibrary)
+        let offlineCache = LibraryCatalogCache(cacheDirectory: cacheDirectory)
+        let provisional = await offlineCache.startupSnapshot(in: library)
+        let verified = await offlineCache.cachedSnapshot(in: library)
+        try require(provisional.count == count && verified.isEmpty, "Startup reads the saved index without enumerating the library volume")
+        try fm.moveItem(at: offlineLibrary, to: library)
+
+        // A fresh cache path avoids an already loaded in-memory thumbnail.
+        // Damaged images are rejected lazily and restored by the next scan.
+        let damagedDirectory = root.appendingPathComponent("DamagedCovers")
+        try fm.copyItem(at: cacheDirectory, to: damagedDirectory)
+        let damagedCover = damagedDirectory.appendingPathComponent(coverFolder.lastPathComponent).appendingPathComponent(imageFiles[0])
+        try Data("broken thumbnail".utf8).write(to: damagedCover)
+        let damagedCache = LibraryCatalogCache(cacheDirectory: damagedDirectory)
+        let damagedSnapshot = await damagedCache.startupSnapshot(in: library)
+        try require(damagedSnapshot.count == count && damagedSnapshot.first?.coverData == nil, "Corrupt cover is rejected without discarding cached metadata")
+        let repairedImages = await damagedCache.scan(library)
+        try require(repairedImages.books.first?.coverData != nil && repairedImages.failures.isEmpty, "Missing/corrupt thumbnails regenerate from EPUBs")
+
+        // Cached paths are untrusted: a damaged index must never read/delete
+        // arbitrary files through its thumbnail or book names.
+        var unsafeIndex = try PropertyListSerialization.propertyList(from: Data(contentsOf: cacheFiles[0]), format: nil) as! [String: Any]
+        var unsafeEntries = unsafeIndex["entries"] as! [String: [String: Any]]
+        let unsafeKey = unsafeEntries.keys.first!
+        unsafeEntries[unsafeKey]!["coverName"] = "../outside.jpg"
+        unsafeIndex["entries"] = unsafeEntries
+        try PropertyListSerialization.data(fromPropertyList: unsafeIndex, format: .binary, options: 0).write(to: cacheFiles[0])
+        let unsafeCache = LibraryCatalogCache(cacheDirectory: cacheDirectory)
+        let unsafeSnapshot = await unsafeCache.startupSnapshot(in: library)
+        try require(unsafeSnapshot.isEmpty, "Unsafe cache thumbnail paths invalidate the index")
         try Data("broken cache".utf8).write(to: cacheFiles[0])
         let corruptedCache = LibraryCatalogCache(cacheDirectory: cacheDirectory)
         let recovered = await corruptedCache.scan(library)
@@ -93,5 +158,41 @@ struct LibraryCacheRegression {
         let topLevel = try fm.contentsOfDirectory(atPath: library.path)
         try require(topLevel.allSatisfy { $0.hasSuffix(".epub") || $0 == "Nested" }, "No cache or metadata sidecars beside books")
         print(String(format: "PASS persistent library cache: %d EPUBs, cold %.3fs (%d parsed), warm %.3fs (%d parsed); changed/deleted/renamed files, corruption, concurrent refresh and no sidecars", count, coldTime, cold.parsedFiles, warmTime, warm.parsedFiles))
+        try await largeLibrary(root: root, fixture: fixture)
+    }
+
+    private static func largeLibrary(root: URL, fixture: URL) async throws {
+        let fm = FileManager.default
+        let folder = root.appendingPathComponent("LargeLibrary")
+        let cacheFolder = root.appendingPathComponent("LargeCache")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let count = 1200
+        let original = try Data(contentsOf: fixture)
+        for index in 0..<count { try original.write(to: folder.appendingPathComponent("book-\(index).epub")) }
+        let cache = LibraryCatalogCache(cacheDirectory: cacheFolder)
+        let progress = ScanProgress()
+        let coldStart = Date()
+        let cold = await cache.scan(folder, onProgress: { progress.append($0.count) })
+        let coldTime = Date().timeIntervalSince(coldStart)
+        try require(cold.books.count == count && cold.parsedFiles == count && cold.failures.isEmpty, "Large cold catalog is complete")
+        let progressCounts = progress.counts
+        try require(progressCounts.count > 1 && progressCounts.first! < count && zip(progressCounts, progressCounts.dropFirst()).allSatisfy { $0 < $1 }, "Cold scans publish increasing partial catalogs before completing")
+
+        let reload = LibraryCatalogCache(cacheDirectory: cacheFolder)
+        let startupStart = Date()
+        let snapshot = await reload.startupSnapshot(in: folder)
+        let startupTime = Date().timeIntervalSince(startupStart)
+        try require(snapshot.count == count, "Large saved catalog is available before validation")
+        let warmStart = Date()
+        let warm = await reload.scan(folder)
+        let warmTime = Date().timeIntervalSince(warmStart)
+        try require(warm.parsedFiles == 0 && warm.cacheHits == count, "Large warm scan performs no EPUB parsing")
+        let indexFile = try fm.contentsOfDirectory(at: cacheFolder, includingPropertiesForKeys: nil).first { $0.pathExtension == "plist" }!
+        let indexBytes = try Data(contentsOf: indexFile).count
+        try require(indexBytes < count * 1024, "Metadata index stays small without embedded cover payloads")
+        let contents = try fm.contentsOfDirectory(atPath: folder.path)
+        try require(contents.count == count && contents.allSatisfy { $0.hasSuffix(".epub") }, "Large library has no cache sidecars")
+        try require(try Data(contentsOf: folder.appendingPathComponent("book-0.epub")) == original && Data(contentsOf: folder.appendingPathComponent("book-1199.epub")) == original, "Cache generation preserves EPUB bytes")
+        print(String(format: "PASS large library cache: %d EPUBs, cold %.3fs, disk snapshot %.3fs, warm validation %.3fs (0 parsed), metadata index %d bytes", count, coldTime, startupTime, warmTime, indexBytes))
     }
 }

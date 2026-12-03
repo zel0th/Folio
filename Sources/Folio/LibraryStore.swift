@@ -34,10 +34,15 @@ struct ResourceChange: Identifiable {
 @MainActor
 final class LibraryStore: ObservableObject {
     private static var instances: [WeakLibraryStore] = []
-    @Published var books: [BookItem] = []
+    @Published var books: [BookItem] = [] {
+        didSet {
+            filteredSnapshot = nil
+            booksByURL = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
     @Published var selection: URL?
-    @Published var query = ""
-    @Published var filter: LibraryFilter = .all
+    @Published var query = "" { didSet { filteredSnapshot = nil } }
+    @Published var filter: LibraryFilter = .all { didSet { filteredSnapshot = nil } }
     @Published var isBusy = false
     @Published var status = L("Выберите папку с книгами")
     @Published var errorMessage: String?
@@ -46,26 +51,45 @@ final class LibraryStore: ObservableObject {
     @Published var libraryURL: URL?
     private var accessURL: URL?
     private var refreshRequested = false
+    private var refreshGeneration = 0
+    private var booksByURL: [URL: BookItem] = [:]
+    private var filteredSnapshot: [BookItem]?
     private var excludedPaths: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "excludedBookPaths") ?? []) }
     var hasExcludedBooks: Bool {
         guard let folder = libraryURL else { return false }
         return excludedPaths.contains { sameBookURL(URL(fileURLWithPath: $0).deletingLastPathComponent(), folder) }
     }
 
-    var selectedBook: BookItem? { books.first { sameBookURL($0.id, selection) } }
+    var selectedBook: BookItem? {
+        guard let selection else { return nil }
+        if let book = booksByURL[selection] { return book }
+        // Catalog URLs already have a canonical parent; only a selection from
+        // an external open-file request needs symlink resolution here.
+        let selectedPath = canonicalBookPath(selection)
+        return books.first { $0.id.standardizedFileURL.path.precomposedStringWithCanonicalMapping == selectedPath }
+    }
     var filteredBooks: [BookItem] {
-        books.filter { book in
+        if let filteredSnapshot { return filteredSnapshot }
+        if filter == .all && query.isEmpty { filteredSnapshot = books; return books }
+        let requestedBook: URL?
+        if case .book(let url) = filter { requestedBook = url } else { requestedBook = nil }
+        let requestedPath = requestedBook.map(canonicalBookPath)
+        let result = books.filter { book in
             let matches: Bool
             switch filter {
             case .all: matches = true
             case .author(let author): matches = author.isEmpty ? book.metadata.authors.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) : book.metadata.authors.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == author }
             case .series(let series): matches = book.metadata.series == series
             case .authorSeries(let author, let series): matches = (author.isEmpty ? book.metadata.authors.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) : book.metadata.authors.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == author }) && book.metadata.series == series
-            case .book(let url): matches = sameBookURL(book.id, url)
+            case .book(let url): matches = book.id == url || book.id.standardizedFileURL.path.precomposedStringWithCanonicalMapping == requestedPath
             }
+            guard matches else { return false }
+            if query.isEmpty { return true }
             let text = ([book.metadata.title, book.metadata.series] + book.metadata.authors).joined(separator: " ")
-            return matches && (query.isEmpty || text.localizedCaseInsensitiveContains(query))
+            return text.localizedCaseInsensitiveContains(query)
         }
+        filteredSnapshot = result
+        return result
     }
 
     init(loadLibrary: Bool = true) {
@@ -130,14 +154,33 @@ final class LibraryStore: ObservableObject {
         guard let folder = libraryURL else { return }
         guard !isBusy else { refreshRequested = true; return }
         isBusy = true
+        refreshGeneration += 1
+        let generation = refreshGeneration
         status = L("Чтение EPUB…")
-        Task { [weak self] in
-            let cached = await LibraryCatalogCache.shared.cachedSnapshot(in: folder)
+        Task<Void, Never> { [weak self] in
+            let cached = await LibraryCatalogCache.shared.startupSnapshot(in: folder)
             if let self, sameBookURL(self.libraryURL, folder), self.books.isEmpty {
                 self.applyCatalog(cached)
+                if !cached.isEmpty {
+                    self.status = LFormat("Книг: %d", self.books.count) + " · " + L("Проверка изменений…")
+                }
             }
-            let result = await LibraryCatalogCache.shared.scan(folder)
+            let showProgress = cached.isEmpty && (self?.books.isEmpty ?? false)
+            let progress: (@Sendable ([BookItem]) -> Void)?
+            if showProgress {
+                progress = { [weak self] entries in
+                    _ = Task<Void, Never> { @MainActor [weak self] in
+                        guard let self, self.refreshGeneration == generation,
+                              self.isBusy, sameBookURL(self.libraryURL, folder) else { return }
+                        self.applyCatalog(entries)
+                        self.status = L("Чтение EPUB…") + " " + String(entries.count)
+                    }
+                }
+            } else { progress = nil }
+            let result = await LibraryCatalogCache.shared.scan(folder, onProgress: progress)
             guard let self else { return }
+            // Reject already queued partial snapshots after the complete scan.
+            self.refreshGeneration += 1
             if sameBookURL(self.libraryURL, folder) {
                 self.applyCatalog(result.books)
                 self.status = LFormat("Книг: %d", self.books.count) + (result.failures.isEmpty ? "" : LFormat(" · Не прочитано: %d", result.failures.count))
@@ -153,9 +196,11 @@ final class LibraryStore: ObservableObject {
 
     private func applyCatalog(_ entries: [BookItem]) {
         let excluded = excludedPaths
-        books = excluded.isEmpty ? entries : entries.filter { !excluded.contains(canonicalBookPath($0.id)) }
-        let selectedPath = selection.map(canonicalBookPath)
-        if selectedPath == nil || !books.contains(where: { canonicalBookPath($0.id) == selectedPath }) { selection = books.first?.id }
+        let visible = excluded.isEmpty ? entries : entries.filter {
+            !excluded.contains($0.id.standardizedFileURL.path.precomposedStringWithCanonicalMapping)
+        }
+        if books != visible { books = visible }
+        if selectedBook == nil { selection = books.first?.id }
     }
 
     func importBooks() {

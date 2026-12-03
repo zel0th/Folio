@@ -138,6 +138,52 @@ private struct WindowLifecycleRegression {
         check(tabDelegates[0].closed == 0, "remaining library stays open")
         library.performClose(nil)
         check(tabDelegates[0].closed == 1, "last native tab closes normally")
+
+        // Back must remove the book's own native tab, never rename it to a
+        // second library or act on an unrelated key window.
+        let backLibrary = makeWindow()
+        backLibrary.title = "Back library"
+        let backBook = makeWindow()
+        backBook.title = "Back book"
+        let backLibraryOriginal = OriginalWindowDelegate()
+        let backBookOriginal = OriginalWindowDelegate()
+        backLibrary.delegate = backLibraryOriginal
+        backBook.delegate = backBookOriginal
+        FolioWindowLifecycle.install(on: backLibrary, isLibrary: { true }) { true }
+        var permitsBack = false
+        var backConfirmations = 0
+        FolioWindowLifecycle.install(on: backBook) { backConfirmations += 1; return permitsBack }
+        backLibrary.addTabbedWindow(backBook, ordered: .above)
+        var fallbackCalls = 0
+        let deniedBack = FolioWindowLifecycle.goBack(from: backBook) { fallbackCalls += 1; return true }
+        check(deniedBack == .cancelled, "Back cancellation stays on the book")
+        check(backLibrary.tabbedWindows?.count == 2 && backBookOriginal.closed == 0, "cancelled Back leaves native tabs intact")
+        check(fallbackCalls == 0 && backConfirmations == 1, "Back with other windows uses close confirmation once")
+        permitsBack = true
+        let approvedBack = FolioWindowLifecycle.goBack(from: backBook) { fallbackCalls += 1; return true }
+        check(approvedBack == .closedWindow, "approved Back removes the actual book window")
+        check(backBookOriginal.closed == 1 && backLibraryOriginal.closed == 0, "Back closes only its captured window")
+        check((backLibrary.tabbedWindows?.count ?? 1) == 1, "Back removes the book from its tab group")
+        check(backBook.title == "Back book" && fallbackCalls == 0, "book scene is not converted before native teardown")
+        check(FolioWindowLifecycle.goBack(from: backBook) { true } == .unavailable, "late Back cannot reuse a closed window")
+        backLibrary.performClose(nil)
+
+        let onlyBook = makeWindow()
+        var originalCloseCalls = 0
+        let onlyGuard = FolioWindowLifecycle.install(on: onlyBook) { originalCloseCalls += 1; return true }
+        let cancelledLastBack = FolioWindowLifecycle.goBack(from: onlyBook) { false }
+        check(cancelledLastBack == .cancelled && onlyGuard.phase == .open, "last-window Back cancellation leaves editor open")
+        var nestedBack = FolioWindowLifecycle.BackResult.returnedToLibrary
+        let lastBack = FolioWindowLifecycle.goBack(from: onlyBook) {
+            nestedBack = FolioWindowLifecycle.goBack(from: onlyBook) { true }
+            onlyBook.title = "Library"
+            return true
+        }
+        check(lastBack == .returnedToLibrary && onlyBook.title == "Library", "only book returns to library without quitting")
+        check(nestedBack == .unavailable && originalCloseCalls == 0, "last-window Back prevents reentrant close and does not close AppKit window")
+        check(onlyGuard.phase == .open, "last-window navigation leaves close guard usable")
+        onlyBook.performClose(nil)
+        check(onlyGuard.phase == .closed, "normal Close still works after last-window Back")
         print("PASS: \(assertions) native window lifecycle checks (cancel, forwarding, reentrancy, ownership and real tab-group close ordering)")
     }
 }

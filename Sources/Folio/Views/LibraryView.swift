@@ -6,14 +6,17 @@ struct LibraryView: View {
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var preferences = AppPreferences.shared
-    @FolioState private var viewStyle = 0
+    @StateObject private var grouping = LibraryGroupingModel()
+    @AppStorage("folio.libraryViewStyle") private var viewStyle = 0
+    @AppStorage("folio.libraryBookScale") private var bookScale = 1.0
+    @FocusState private var collectionFocused: Bool
     @FolioState private var inspectorVisible = true
     @FolioState private var sidebarVisible = true
     @FolioState private var collapsedListGroups: Set<String> = []
     @FolioState private var expandedSidebarGroups: Set<String> = []
 
-    private var sidebarAuthors: [LibraryAuthorNode] { LibraryTree.authors(store.books, includeCoauthors: true) }
-    private var listAuthors: [LibraryAuthorNode] { LibraryTree.authors(store.filteredBooks, includeCoauthors: false) }
+    private var sidebarAuthors: [LibraryAuthorNode] { grouping.sidebarAuthors }
+    private var listAuthors: [LibraryAuthorNode] { grouping.filteredAuthors }
 
     var body: some View {
         libraryColumns
@@ -32,7 +35,9 @@ struct LibraryView: View {
                 Picker(L("Вид"), selection: $viewStyle) {
                     Image(systemName: "square.grid.2x2").tag(0).help(L("Обложки"))
                     Image(systemName: "list.bullet.indent").tag(1).help(L("Дерево книг"))
-                }.pickerStyle(.segmented).frame(width: 76)
+                    Image(systemName: "rectangle.grid.1x2").tag(2).help(L("Дерево с обложками"))
+                }.pickerStyle(.segmented).frame(width: 114)
+                    .accessibilityIdentifier("library-view-mode")
                 Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }
                     .help(L("Показать сведения о книге"))
             }
@@ -40,6 +45,8 @@ struct LibraryView: View {
         .navigationTitle(L("Библиотека"))
         .tint(.orange)
         .frame(minWidth: 980, minHeight: 650)
+        .onAppear { grouping.observe(store) }
+        .onDisappear { grouping.stopObserving() }
         .onChange(of: store.filter) { _, _ in
             if !store.filteredBooks.contains(where: { $0.id == store.selection }) { store.selection = store.filteredBooks.first?.id }
         }
@@ -135,7 +142,18 @@ struct LibraryView: View {
                 if store.isBusy { ProgressView().controlSize(.small) }
                 Text(store.status.isEmpty ? LFormat("Книг: %d", store.filteredBooks.count) : store.status).lineLimit(1)
                 Spacer()
-                Text("EPUB").fontWeight(.medium)
+                HStack(spacing: 5) {
+                    Image(systemName: "book.closed").font(.system(size: 10)).accessibilityHidden(true)
+                    Slider(value: scaleBinding, in: LibraryGridMetrics.scaleRange, step: 0.05)
+                        .frame(width: 88)
+                        .accessibilityIdentifier("library-book-scale")
+                        .accessibilityLabel(L("Масштаб книг"))
+                        .accessibilityValue("\(Int(LibraryGridMetrics.clampedScale(bookScale) * 100))%")
+                        .help(L("Масштаб книг"))
+                    Image(systemName: "book.closed").font(.system(size: 15)).accessibilityHidden(true)
+                }
+                .disabled(viewStyle == 1)
+                .help(viewStyle == 1 ? L("Масштаб доступен в режимах с обложками") : L("Масштаб книг"))
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
         }
     }
@@ -162,27 +180,131 @@ struct LibraryView: View {
             }
         } else if store.filteredBooks.isEmpty && !store.isBusy {
             ContentUnavailableView.search(text: store.query)
-        } else if viewStyle == 0 {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 205), spacing: 24)], alignment: .leading, spacing: 28) {
-                    ForEach(store.filteredBooks) { book in
-                        Button { store.selection = book.id; inspectorVisible = true } label: {
-                            BookTile(book: book, isSelected: store.selection == book.id)
-                        }
-                        .buttonStyle(.plain)
-                        .simultaneousGesture(TapGesture(count: 2).onEnded { openBook(book, mode: "reader") })
-                        .contextMenu { bookMenu(book) }
-                        .accessibilityLabel("\(book.metadata.title), \(book.metadata.authors.joined(separator: ", "))")
-                    }
-                }.padding(28)
-            }
-        } else {
+        } else if viewStyle == 1 {
             treeList
+        } else {
+            coverBrowser(grouped: viewStyle == 2)
         }
     }
 
+    private var scaleBinding: Binding<Double> {
+        Binding(get: { LibraryGridMetrics.clampedScale(bookScale) },
+                set: { bookScale = LibraryGridMetrics.clampedScale($0) })
+    }
+
+    private func coverBrowser(grouped: Bool) -> some View {
+        GeometryReader { geometry in
+            let metrics = LibraryGridMetrics(containerWidth: geometry.size.width, scale: bookScale)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if grouped {
+                        LazyVStack(alignment: .leading, spacing: 24) {
+                            ForEach(listAuthors) { author in
+                                authorCoverSection(author, metrics: metrics)
+                            }
+                        }.padding(LibraryGridMetrics.padding)
+                    } else {
+                        coverGrid(store.filteredBooks, metrics: metrics).padding(LibraryGridMetrics.padding)
+                    }
+                }
+                .focusable(interactions: .edit)
+                .focused($collectionFocused)
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                    guard press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
+                    return moveSelection(press.key, columns: metrics.columns, grouped: grouped) ? .handled : .ignored
+                }
+                .onKeyPress(.return) {
+                    guard let book = store.filteredBooks.first(where: { $0.id == store.selection }) else { return .ignored }
+                    openBook(book, mode: "reader")
+                    return .handled
+                }
+                .onChange(of: store.selection) { _, selection in
+                    if let selection { proxy.scrollTo(selection, anchor: .center) }
+                }
+                .accessibilityIdentifier(grouped ? "library-grouped-covers" : "library-covers")
+            }
+        }
+    }
+
+    private func authorCoverSection(_ author: LibraryAuthorNode, metrics: LibraryGridMetrics) -> some View {
+        DisclosureGroup(isExpanded: listExpansion("author:" + author.id)) {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                ForEach(author.cycles) { cycle in
+                    DisclosureGroup(isExpanded: listExpansion("cycle:" + author.id + "\u{1F}" + cycle.id)) {
+                        coverGrid(cycle.books, metrics: metrics).padding(.top, 10)
+                    } label: {
+                        groupHeading(cycle.name, systemImage: "square.stack", count: cycle.books.count)
+                    }
+                }
+                if !author.standalone.isEmpty {
+                    coverGrid(author.standalone, metrics: metrics)
+                }
+            }.padding(.top, 12)
+        } label: {
+            groupHeading(authorName(author.author), systemImage: "person", count: author.books.count)
+        }
+        .disclosureGroupStyle(LibraryCoverDisclosureStyle())
+        .accessibilityIdentifier("library-author-covers-" + author.id)
+    }
+
+    private func groupHeading(_ title: String, systemImage: String, count: Int) -> some View {
+        HStack(spacing: 8) {
+            Label(title, systemImage: systemImage).font(.headline)
+            Spacer()
+            Text("\(count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }.padding(.vertical, 4)
+    }
+
+    private func coverGrid(_ books: [BookItem], metrics: LibraryGridMetrics) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(metrics.tileWidth), spacing: LibraryGridMetrics.spacing), count: metrics.columns),
+                  alignment: .leading, spacing: 28) {
+            ForEach(books) { book in
+                Button {
+                    store.selection = book.id
+                    inspectorVisible = true
+                    collectionFocused = true
+                } label: {
+                    BookTile(book: book, isSelected: store.selection == book.id)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { openBook(book, mode: "reader") })
+                .contextMenu { bookMenu(book) }
+                .id(book.id)
+                .accessibilityLabel("\(book.metadata.title), \(book.metadata.authors.joined(separator: ", "))")
+                .accessibilityAddTraits(store.selection == book.id ? [.isSelected] : [])
+            }
+        }
+    }
+
+    private func visibleBookGroups(grouped: Bool) -> [[URL]] {
+        guard grouped else { return [store.filteredBooks.map(\.id)] }
+        return listAuthors.flatMap { author -> [[URL]] in
+            guard !collapsedListGroups.contains("author:" + author.id) else { return [] }
+            let cycles = author.cycles.filter { !collapsedListGroups.contains("cycle:" + author.id + "\u{1F}" + $0.id) }
+            return cycles.map { $0.books.map(\.id) } + [author.standalone.map(\.id)]
+        }
+    }
+
+    private func moveSelection(_ key: KeyEquivalent, columns: Int, grouped: Bool) -> Bool {
+        let direction: LibraryBookDirection
+        switch key {
+        case .leftArrow: direction = .left
+        case .rightArrow: direction = .right
+        case .upArrow: direction = .up
+        case .downArrow: direction = .down
+        default: return false
+        }
+        let rows = LibraryBookNavigation.rows(groups: visibleBookGroups(grouped: grouped), columns: columns)
+        guard let destination = LibraryBookNavigation.destination(from: store.selection, direction: direction, rows: rows) else { return false }
+        store.selection = destination
+        return true
+    }
+
     private var treeList: some View {
-        List(selection: $store.selection) {
+        ScrollViewReader { proxy in
+          List(selection: $store.selection) {
             ForEach(listAuthors) { author in
                 DisclosureGroup(isExpanded: listExpansion("author:" + author.id)) {
                     ForEach(author.cycles) { cycle in
@@ -205,7 +327,15 @@ struct LibraryView: View {
                     }.padding(.vertical, 9)
                 }
             }
-        }.listStyle(.inset)
+          }.listStyle(.inset)
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
+                return moveSelection(press.key, columns: 1, grouped: true) ? .handled : .ignored
+            }
+            .onChange(of: store.selection) { _, selection in
+                if let selection { proxy.scrollTo(selection, anchor: .center) }
+            }
+        }
     }
 
     private func listBook(_ book: BookItem) -> some View {
@@ -220,7 +350,7 @@ struct LibraryView: View {
             Spacer(minLength: 12)
             Text(book.metadata.publicationYear).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
         }
-        .padding(.vertical, 5).contentShape(Rectangle()).tag(book.id)
+        .padding(.vertical, 5).contentShape(Rectangle()).tag(book.id).id(book.id)
         .onTapGesture(count: 2) { openBook(book, mode: "reader") }
         .contextMenu { bookMenu(book) }
     }
@@ -374,6 +504,8 @@ private struct BookInspector: View {
                     Divider()
                     Text(book.metadata.description).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                 }
+                Divider()
+                LibraryValidationView(bookURL: book.id).id(book.id)
                 Divider()
                 Text(book.id.lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 HStack {

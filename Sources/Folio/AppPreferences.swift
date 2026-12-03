@@ -26,8 +26,8 @@ final class AppPreferences: ObservableObject {
         appearance = ["auto", "light", "dark"].contains(savedAppearance) ? savedAppearance : "auto"
         let savedTheme = defaults.string(forKey: "folio.syntaxTheme") ?? "auto"
         syntaxTheme = ["auto", "xcodeLight", "xcodeDark", "solarizedLight", "solarizedDark"].contains(savedTheme) ? savedTheme : "auto"
-        let savedReaderLayout = defaults.string(forKey: "folio.readerLayout") ?? "chapters"
-        readerLayout = ["chapters", "continuous"].contains(savedReaderLayout) ? savedReaderLayout : "chapters"
+        let savedReaderLayout = defaults.string(forKey: "folio.readerLayout") ?? "paged"
+        readerLayout = ["paged", "chapters", "continuous"].contains(savedReaderLayout) ? savedReaderLayout : "paged"
     }
 
     var locale: Locale { Locale(identifier: FolioLocalization.resolvedLanguage(selection: language)) }
