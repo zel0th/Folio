@@ -66,7 +66,9 @@ struct ReaderView: View {
                                         readerStyle: EPUBReaderStyle(fontSize: editor.readerFontSize, dark: colorScheme == .dark),
                                         spreads: preferences.readerPageSpread,
                                         allowedDocuments: allDocuments.map { root.appendingPathComponent($0.id) },
-                                        pagination: pagination, onNavigate: navigate)
+                                        pagination: pagination,
+                                        initialAnchor: editor.readerAnchor,
+                                        onAnchor: editor.recordReadingPosition, onNavigate: navigate)
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                             .overlay {
                                 if let message = pagination.location.error {
@@ -81,6 +83,8 @@ struct ReaderView: View {
                                              revision: editor.previewRevision,
                                              readerStyle: EPUBReaderStyle(fontSize: editor.readerFontSize, dark: colorScheme == .dark),
                                              allowedDocuments: allDocuments.map { root.appendingPathComponent($0.id) },
+                                             initialAnchor: editor.readerAnchor,
+                                             onAnchor: editor.recordReadingPosition,
                                              onNavigate: navigate)
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                     } else {

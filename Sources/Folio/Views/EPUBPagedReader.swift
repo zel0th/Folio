@@ -20,16 +20,16 @@ final class ReaderPaginationController: ObservableObject {
     @Published private(set) var location = ReaderPageLocation()
     fileprivate var turnPage: ((Int) -> Void)?
     fileprivate weak var owner: EPUBPagedReader.Coordinator?
-    private var bookmark: (target: String, progress: Double)?
+    private var bookmark: (target: String, anchor: ReaderTextAnchor)?
     func move(_ direction: Int) { turnPage?(direction < 0 ? -1 : 1) }
     fileprivate func update(_ value: ReaderPageLocation) {
         if location != value { location = value }
     }
-    fileprivate func remember(_ target: URL, page: Int, count: Int) {
-        bookmark = (bookmarkKey(target), count > 1 ? Double(page - 1) / Double(count - 1) : 0)
+    fileprivate func remember(_ target: URL, anchor: ReaderTextAnchor) {
+        bookmark = (bookmarkKey(target), anchor)
     }
-    fileprivate func progress(for target: URL) -> Double? {
-        bookmark?.target == bookmarkKey(target) ? bookmark?.progress : nil
+    fileprivate func anchor(for target: URL) -> ReaderTextAnchor? {
+        bookmark?.target == bookmarkKey(target) ? bookmark?.anchor : nil
     }
     private func bookmarkKey(_ target: URL) -> String {
         ReaderDocumentBuilder.canonicalPath(target) + "#" + (target.fragment ?? "")
@@ -47,6 +47,8 @@ struct EPUBPagedReader: NSViewRepresentable {
     var spreads = false
     let allowedDocuments: [URL]
     let pagination: ReaderPaginationController
+    var initialAnchor: ReaderTextAnchor? = nil
+    var onAnchor: ((URL, ReaderTextAnchor) -> Void)? = nil
     let onNavigate: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -57,6 +59,8 @@ struct EPUBPagedReader: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "folioPages")
+        configuration.userContentController.addUserScript(WKUserScript(source: ReaderTextAnchorScript.source,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.addUserScript(WKUserScript(source: PagedReaderCurlScript.source,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.addUserScript(WKUserScript(source: PagedReaderDocumentBuilder.clientScript,
@@ -72,7 +76,8 @@ struct EPUBPagedReader: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.configure(root: rootURL, chapters: chapterURLs, allowedDocuments: allowedDocuments,
-            revision: revision, style: readerStyle, target: url, pagination: pagination, spreads: spreads, onNavigate: onNavigate)
+            revision: revision, style: readerStyle, target: url, pagination: pagination, spreads: spreads,
+            initialAnchor: initialAnchor, onAnchor: onAnchor, onNavigate: onNavigate)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -88,6 +93,7 @@ struct EPUBPagedReader: NSViewRepresentable {
         weak var webView: WKWebView?
         private weak var pagination: ReaderPaginationController?
         private var onNavigate: ((URL) -> Void)?
+        private var onAnchor: ((URL, ReaderTextAnchor) -> Void)?
         private var root: URL?
         private var chapters: [URL] = []
         private var allowedPaths = Set<String>()
@@ -102,12 +108,14 @@ struct EPUBPagedReader: NSViewRepresentable {
         private var generation = 0
         private var ready = false
         private var initialLastPage = false
-        private var initialProgress: Double?
+        private var initialAnchor: ReaderTextAnchor?
+        private var targetRequest = 0
         private var location = ReaderPageLocation()
 
         func configure(root: URL, chapters: [URL], allowedDocuments: [URL], revision: Int,
                        style: EPUBReaderStyle, target: URL, pagination: ReaderPaginationController,
                        spreads: Bool = false,
+                       initialAnchor: ReaderTextAnchor? = nil, onAnchor: ((URL, ReaderTextAnchor) -> Void)? = nil,
                        onNavigate: @escaping (URL) -> Void) {
             let rebuild = self.root.map(ReaderDocumentBuilder.canonicalPath) != ReaderDocumentBuilder.canonicalPath(root) || self.revision != revision
             let styleChanged = self.style != style || self.spreads != spreads
@@ -119,28 +127,32 @@ struct EPUBPagedReader: NSViewRepresentable {
             self.spreads = spreads
             self.pagination = pagination
             self.onNavigate = onNavigate
+            self.onAnchor = onAnchor
             pagination.owner = self
             pagination.turnPage = { [weak self] direction in self?.turn(direction) }
             if rebuild || self.target?.absoluteString != target.absoluteString {
-                let restore = self.target == nil || (rebuild && self.target == target)
-                select(target, forceReload: rebuild, restoringProgress: restore ? pagination.progress(for: target) : nil)
+                // Saving can replace the preview root even while this reader
+                // remains mounted. The editor has matched the EPUB chapter.
+                let restore = self.target == nil || rebuild
+                // A persisted anchor can come from a more recent continuous
+                // reading session. Never prefer our old page over that location.
+                let anchor = initialAnchor ?? (onAnchor == nil ? pagination.anchor(for: target) : nil)
+                select(target, forceReload: rebuild, restoring: restore ? anchor : nil)
             } else if styleChanged, ready {
                 applyStyle()
             }
         }
 
-        func select(_ destination: URL, lastPage: Bool = false, forceReload: Bool = false, restoringProgress: Double? = nil) {
+        func select(_ destination: URL, lastPage: Bool = false, forceReload: Bool = false, restoring anchor: ReaderTextAnchor? = nil) {
             guard let root, allowedPaths.contains(ReaderDocumentBuilder.canonicalPath(destination)) else { return }
+            targetRequest += 1
+            target = destination
+            initialLastPage = lastPage
+            initialAnchor = anchor
             if !forceReload, let output, ReaderDocumentBuilder.canonicalPath(output.sourceURL) == ReaderDocumentBuilder.canonicalPath(destination), ready {
-                target = destination
-                initialLastPage = lastPage
-                initialProgress = restoringProgress
                 applyTarget()
                 return
             }
-            target = destination
-            initialLastPage = lastPage
-            initialProgress = restoringProgress
             generation += 1
             let version = generation
             ready = false
@@ -196,8 +208,9 @@ struct EPUBPagedReader: NSViewRepresentable {
         private func applyTarget() {
             guard let target else { return }
             let fragment = URLComponents(url: target, resolvingAgainstBaseURL: false)?.fragment ?? ""
-            webView?.callAsyncJavaScript("window.__folioPagedTarget(fragment, last, progress)",
-                arguments: ["fragment": fragment, "last": initialLastPage, "progress": initialProgress.map { $0 as Any } ?? NSNull()],
+            webView?.callAsyncJavaScript("window.__folioPagedTarget(fragment, last, anchor, request)",
+                arguments: ["fragment": fragment, "last": initialLastPage, "request": targetRequest,
+                            "anchor": initialAnchor.map { $0.arguments as Any } ?? NSNull()],
                 in: nil, in: .defaultClient, completionHandler: nil)
         }
 
@@ -245,16 +258,18 @@ struct EPUBPagedReader: NSViewRepresentable {
             switch type {
             case "ready":
                 ready = true
-                location.isLoading = false
                 location.error = nil
                 applyStyle()
                 applyTarget()
-                publish()
             case "position":
-                guard let page = body["page"] as? Int, let count = body["count"] as? Int,
+                // Initial layout and stale same-document fragment callbacks
+                // must not replace the saved text while restoration is pending.
+                guard ready, pagination?.owner === self, body["request"] as? Int == targetRequest,
+                      let page = body["page"] as? Int, let count = body["count"] as? Int,
                       let endPage = body["endPage"] as? Int, let visiblePages = body["visiblePages"] as? Int,
                       page >= 1, page <= endPage, endPage <= count, count < 1_000_000,
                       visiblePages == 1 || visiblePages == 2, endPage - page < visiblePages else { return }
+                location.isLoading = false
                 location.page = page
                 location.endPage = endPage
                 location.count = count
@@ -262,7 +277,10 @@ struct EPUBPagedReader: NSViewRepresentable {
                 location.isRightToLeft = body["rtl"] as? Bool ?? false
                 location.chapterIndex = chapterIndex(output.sourceURL)
                 location.chapterCount = chapters.count
-                if ready, let target { pagination?.remember(target, page: page, count: count) }
+                if let target, let anchor = ReaderTextAnchor(message: body["anchor"]) {
+                    pagination?.remember(target, anchor: anchor)
+                    onAnchor?(target, anchor)
+                }
                 publish()
             case "boundary":
                 if ready, let delta = body["delta"] as? Int, delta == -1 || delta == 1 { moveChapter(delta) }
@@ -323,6 +341,7 @@ struct EPUBPagedReader: NSViewRepresentable {
                 pagination?.owner = nil
             }
             onNavigate = nil
+            onAnchor = nil
             ready = false
         }
     }

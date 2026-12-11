@@ -48,7 +48,16 @@ final class LibraryStore: ObservableObject {
     @Published var errorMessage: String?
     @Published var editor: BookEditor?
     @Published var showingMetadataSearch = false
-    @Published var libraryURL: URL?
+    @Published var libraryURL: URL? {
+        didSet {
+            guard oldValue != nil, !sameBookURL(oldValue, libraryURL) else { return }
+            // Never display the preceding folder's books while the replacement
+            // folder is being scanned, even when the latter is unavailable.
+            books = []
+            selection = nil
+            filter = .all
+        }
+    }
     private var accessURL: URL?
     private var refreshRequested = false
     private var refreshGeneration = 0
@@ -95,11 +104,21 @@ final class LibraryStore: ObservableObject {
     init(loadLibrary: Bool = true) {
         if let path = ProcessInfo.processInfo.environment["FOLIO_LIBRARY"] {
             libraryURL = URL(fileURLWithPath: path, isDirectory: true)
-        } else if let bookmark = UserDefaults.standard.data(forKey: "libraryBookmark") {
+        } else {
+            let defaults = UserDefaults.standard
+            let bookmark = defaults.data(forKey: "libraryBookmark")
             var stale = false
-            if let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale) {
+            if let bookmark, let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI], bookmarkDataIsStale: &stale) {
                 if url.startAccessingSecurityScopedResource() { accessURL = url }
                 libraryURL = url
+                let path = canonicalBookPath(url)
+                if defaults.string(forKey: "libraryFolderPath") != path { defaults.set(path, forKey: "libraryFolderPath") }
+            } else if let path = defaults.string(forKey: "libraryFolderPath") ?? bookmark.flatMap({
+                URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: $0)?.path
+            }), path.hasPrefix("/") {
+                // Bookmark resolution can fail while an external volume is
+                // disconnected. The last selected path still identifies its index.
+                libraryURL = URL(fileURLWithPath: path, isDirectory: true)
             }
         }
         if loadLibrary, libraryURL != nil { refresh() }
@@ -111,6 +130,7 @@ final class LibraryStore: ObservableObject {
         for store in instances.compactMap(\.value) {
             if !store.confirmEditorCanClose() { return false }
         }
+        ReadingPositionFile.flush()
         return true
     }
 
@@ -142,9 +162,9 @@ final class LibraryStore: ObservableObject {
         accessURL?.stopAccessingSecurityScopedResource()
         accessURL = url.startAccessingSecurityScopedResource() ? url : nil
         libraryURL = url
-        if let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            UserDefaults.standard.set(data, forKey: "libraryBookmark")
-        }
+        let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: [.pathKey], relativeTo: nil)
+        UserDefaults.standard.set(data, forKey: "libraryBookmark")
+        UserDefaults.standard.set(canonicalBookPath(url), forKey: "libraryFolderPath")
         selection = nil
         filter = .all
         refresh()
@@ -182,9 +202,16 @@ final class LibraryStore: ObservableObject {
             // Reject already queued partial snapshots after the complete scan.
             self.refreshGeneration += 1
             if sameBookURL(self.libraryURL, folder) {
-                self.applyCatalog(result.books)
-                self.status = LFormat("Книг: %d", self.books.count) + (result.failures.isEmpty ? "" : LFormat(" · Не прочитано: %d", result.failures.count))
-                if !result.failures.isEmpty { self.errorMessage = L("Не удалось прочитать некоторые файлы:") + "\n\n" + result.failures.prefix(12).map(L).joined(separator: "\n") }
+                if result.folderUnavailable {
+                    // The on-disk cache is disposable. Keep the current folder's
+                    // already visible snapshot even if its index was evicted.
+                    self.applyCatalog(result.books.isEmpty ? self.books : result.books)
+                    self.status = LFormat("Папка недоступна · Книг в кэше: %d", self.books.count)
+                } else {
+                    self.applyCatalog(result.books)
+                    self.status = LFormat("Книг: %d", self.books.count) + (result.failures.isEmpty ? "" : LFormat(" · Не прочитано: %d", result.failures.count))
+                    if !result.failures.isEmpty { self.errorMessage = L("Не удалось прочитать некоторые файлы:") + "\n\n" + result.failures.prefix(12).map(L).joined(separator: "\n") }
+                }
             }
             self.isBusy = false
             if self.refreshRequested || !sameBookURL(self.libraryURL, folder) {
@@ -276,20 +303,32 @@ final class LibraryStore: ObservableObject {
             try editor.document.updateMetadata(editor.metadata)
             try editor.backupOriginal()
             try editor.document.save(to: editor.originalURL)
-            if !sameBookURL(target, editor.originalURL) { try FileManager.default.moveItem(at: editor.originalURL, to: target) }
+            if !sameBookURL(target, editor.originalURL) {
+                do {
+                    try FileManager.default.moveItem(at: editor.originalURL, to: target)
+                } catch {
+                    // The atomic save succeeded even if a late collision blocked
+                    // the move. Keep the position with the file we actually wrote.
+                    if let fingerprint = try? BookEditor.fingerprint(editor.originalURL) {
+                        editor.positionFile.move(to: editor.originalURL, fingerprint: fingerprint)
+                    }
+                    throw error
+                }
+            }
             let activeTab = editor.workspaceTab
             let resource = editor.selectedResource
-            let readerPath = editor.readerPath
-            let readerFragment = editor.readerFragment
             let readerFontSize = editor.readerFontSize
             let readerShowsChapters = editor.readerShowsChapters
-            self.editor = try BookEditor(url: target)
-            self.editor?.workspaceTab = activeTab
-            self.editor?.readerPath = readerPath
-            self.editor?.readerFragment = readerFragment
-            self.editor?.readerFontSize = readerFontSize
-            self.editor?.readerShowsChapters = readerShowsChapters
-            if let resource { self.editor?.selectResource(resource) }
+            let replacement = try BookEditor(url: target, savedFrom: editor)
+            replacement.workspaceTab = activeTab
+            if activeTab == "reader" || replacement.readingPosition == nil {
+                replacement.readerPath = editor.readerPath
+                replacement.readerFragment = editor.readerFragment
+            }
+            replacement.readerFontSize = readerFontSize
+            replacement.readerShowsChapters = readerShowsChapters
+            if let resource { replacement.selectResource(resource) }
+            self.editor = replacement
             selection = target
             status = LFormat("Сохранено: %@", target.lastPathComponent)
             refresh()
@@ -351,7 +390,14 @@ final class LibraryStore: ObservableObject {
         alert.addButton(withTitle: L("Переименовать"))
         alert.addButton(withTitle: L("Отмена"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do { for (old, new) in changes { try FileManager.default.moveItem(at: old, to: new) } }
+        do {
+            for (old, new) in changes {
+                let fingerprint = try BookEditor.fingerprint(old)
+                let positions = ReadingPositionFile.open(old, fingerprint: fingerprint)
+                try FileManager.default.moveItem(at: old, to: new)
+                positions.move(to: new, fingerprint: fingerprint)
+            }
+        }
         catch { errorMessage = L(error.localizedDescription) }
         refresh()
         notifyLibraryChanged()
@@ -430,22 +476,68 @@ final class BookEditor: ObservableObject {
     @Published var readerFragment: String?
     @Published var readerFontSize = 19.0
     @Published var readerShowsChapters = true
+    fileprivate let positionFile: ReadingPositionFile
+    private(set) var readingPosition: ReaderPosition?
+    private var draftPosition: ReaderPosition?
+    private var chapterRenames: [(old: String, new: String)] = []
+    private var previewChapters: [String: String] = [:]
+    var readerAnchor: ReaderTextAnchor? {
+        readingPosition?.chapter == readerPath ? readingPosition?.anchor : nil
+    }
     let previewRootURL: URL?
     private var loadedSource = ""
     private var loading = false
     private var preOptimizationChangedIDs: Set<String> = []
     var resources: [EPUBResource] { document.resources }
 
-    init(url: URL) throws {
+    init(url: URL, savedFrom previous: BookEditor? = nil) throws {
         originalURL = url
         originalFingerprint = try Self.fingerprint(url)
         document = try EPUBDocument(url: url)
+        if let previous {
+            previous.positionFile.move(to: url, fingerprint: originalFingerprint)
+            previous.commitReadingPosition()
+        }
+        positionFile = ReadingPositionFile.open(url, fingerprint: originalFingerprint)
         metadata = document.metadata
         coverData = document.coverData
         previewRootURL = FileManager.default.temporaryDirectory.appendingPathComponent("Folio-Preview-\(UUID().uuidString)", isDirectory: true)
         issues = document.validate()
         if let first = document.readingOrder.first ?? resources.first(where: \.isEditable) { selectResource(first.id) }
+        if let saved = positionFile.latest, document.readingOrder.contains(where: { $0.id == saved.chapter }) {
+            readingPosition = saved
+            readerPath = saved.chapter
+        }
         isDirty = false
+    }
+
+    /// WebKit sends only a chapter URL from the active private preview. Store
+    /// its stable EPUB path, never the temporary extraction URL or a page index.
+    func recordReadingPosition(_ source: URL, _ anchor: ReaderTextAnchor) {
+        guard source.isFileURL,
+              let chapter = previewChapters[source.standardizedFileURL.path] ?? previewChapters[canonicalBookPath(source)] else { return }
+        let position = ReaderPosition(chapter: chapter, anchor: anchor)
+        guard readingPosition != position else { return }
+        readingPosition = position
+        // An unsaved XHTML edit may introduce a passage or even a chapter
+        // path that does not exist in the book on disk.
+        if changedResourceIDs.contains(chapter) || chapterRenames.contains(where: { $0.new == chapter }) {
+            draftPosition = position
+        } else {
+            draftPosition = nil
+            positionFile.record(position)
+        }
+    }
+
+    private func commitReadingPosition() {
+        if let draftPosition {
+            positionFile.record(draftPosition)
+        } else if var saved = positionFile.latest {
+            for rename in chapterRenames where saved.chapter == rename.old {
+                saved = ReaderPosition(chapter: rename.new, anchor: saved.anchor)
+            }
+            positionFile.record(saved)
+        }
     }
 
     deinit { if let root = previewRootURL { try? FileManager.default.removeItem(at: root) } }
@@ -620,6 +712,13 @@ final class BookEditor: ObservableObject {
             changedResourceIDs.remove(path)
             changedResourceIDs.formUnion(changes.filter { $0 != path })
             if readerPath == path { readerPath = destination }
+            if document.readingOrder.contains(where: { $0.id == destination }) {
+                chapterRenames.append((path, destination))
+                if let position = readingPosition, position.chapter == path {
+                    readingPosition = ReaderPosition(chapter: destination, anchor: position.anchor)
+                    if draftPosition != nil { draftPosition = readingPosition }
+                }
+            }
             optimizationChanges = []
             isDirty = true
             let selected = selectedResource == path ? destination : selectedResource
@@ -681,6 +780,13 @@ final class BookEditor: ObservableObject {
             guard let root = previewRootURL else { return }
             if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
             try document.extractPreview(to: root)
+            let resolvedRoot = root.resolvingSymlinksInPath()
+            previewChapters.removeAll(keepingCapacity: true)
+            for chapter in document.readingOrder {
+                for base in [root, resolvedRoot] {
+                    previewChapters[base.appendingPathComponent(chapter.id).standardizedFileURL.path] = chapter.id
+                }
+            }
             let path = resources.first(where: { $0.id == selectedResource && $0.mediaType.contains("html") })?.id ?? document.readingOrder.first?.id
             previewURL = path.map { root.appendingPathComponent($0) }
             previewRevision += 1

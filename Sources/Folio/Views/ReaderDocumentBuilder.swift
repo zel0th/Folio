@@ -96,7 +96,7 @@ enum ReaderDocumentBuilder {
         body img, body svg { max-width: 100% !important; height: auto !important; }
         body table { max-width: 100% !important; }
         body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-        body a { color: \(link) !important; }
+        body a { color: var(--folio-link, \(link)) !important; }
         </style>
         """
     }
@@ -104,7 +104,7 @@ enum ReaderDocumentBuilder {
     static func shell(chapters: [Chapter], style: EPUBReaderStyle) -> String {
         let background = style.dark ? "#202020" : "#fbfaf7"
         let frames = chapters.map {
-            "<iframe id=\"folio-chapter-\($0.index)\" data-folio-index=\"\($0.index)\" data-folio-source=\"\(escape($0.wrapperURL.absoluteString))\" title=\"\(escape($0.sourceURL.lastPathComponent))\" scrolling=\"no\"></iframe>"
+            "<iframe id=\"folio-chapter-\($0.index)\" data-folio-index=\"\($0.index)\" data-folio-source=\"\(escape($0.wrapperURL.standardizedFileURL.resolvingSymlinksInPath().absoluteString))\" title=\"\(escape($0.sourceURL.lastPathComponent))\" scrolling=\"no\"></iframe>"
         }.joined(separator: "\n")
         return """
         <!doctype html><html><head><meta charset="utf-8">\(policy(allowsFrames: true))
@@ -119,45 +119,119 @@ enum ReaderDocumentBuilder {
     static let clientScript = #"""
     (() => {
       const send = body => window.webkit.messageHandlers.folioReader.postMessage(body);
+      const applyPalette = dark => {
+        const background = dark ? '#202020' : '#fbfaf7';
+        document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        document.documentElement.style.setProperty('background',background,'important');
+        document.body.style.setProperty('background',background,'important');
+        document.body.style.setProperty('color',dark ? '#e5e2db' : '#242321','important');
+        document.body.style.setProperty('--folio-link',dark ? '#ffb060' : '#a84700');
+      };
       if (window === window.top) {
+        window.__folioReadSetStyle = (_,dark) => applyPalette(dark);
         const frames = Array.from(document.querySelectorAll('iframe[data-folio-index]'));
         const load = frame => { if (frame && !frame.hasAttribute('src')) frame.src = frame.dataset.folioSource; };
         const observer = new IntersectionObserver(entries => {
           for (const item of entries) if (item.isIntersecting) { load(item.target); observer.unobserve(item.target); }
         }, {rootMargin:'2500px 0px'});
         for (const frame of frames) observer.observe(frame);
+        // Keep a chapter-local position as earlier lazy frames expand. A
+        // programmatic scroll must not replace the restored character with
+        // the beginning of its newly wrapped line.
+        let pin = null, stamp = 0, programmedY = null;
+        const align = () => {
+          if (!pin) return;
+          const frame = frames[pin.index];
+          window.scrollTo(0, window.scrollY + frame.getBoundingClientRect().top + pin.y);
+          programmedY = window.scrollY;
+        };
         window.__folioReadGo = index => {
           const frame = frames[index]; if (!frame) return false;
-          load(frame); frame.scrollIntoView({block:'start'}); return true;
+          load(frame);
+          window.__folioReadAnchor(index,0);
+          return true;
         };
-        window.__folioReadHeight = (index, height) => {
+        window.__folioReadHeight = (index, height, y) => {
           const frame = frames[index]; if (!frame) return;
           const before = frame.getBoundingClientRect();
           const difference = height - before.height;
           frame.style.height = height + 'px';
-          if (before.bottom <= 0 && Math.abs(difference) > 1) window.scrollBy(0, difference);
+          if (pin) {
+            if (pin.index === index && Number.isFinite(y)) pin.y = y;
+            align();
+          } else if (before.bottom <= 0 && Math.abs(difference) > 1) {
+            window.scrollBy(0, difference);
+          }
         };
         window.__folioReadAnchor = (index, y) => {
-          const frame = frames[index]; if (frame) window.scrollTo(0, window.scrollY + frame.getBoundingClientRect().top + y);
+          if (!frames[index] || !Number.isFinite(y)) return;
+          stamp++;
+          pin = {index,y};
+          align();
         };
-        let scheduled = false;
-        const position = () => {
-          scheduled = false;
-          let current = 0;
-          for (let i=0; i<frames.length; i++) {
-            if (frames[i].getBoundingClientRect().top <= 140) current = i; else break;
+        window.__folioReadPin = (index, y, token) => {
+          if (stamp === token && frames[index] && Number.isFinite(y)) pin = {index,y};
+        };
+        const visibleIndex = () => {
+          let lo = 0, hi = frames.length;
+          while (lo + 1 < hi) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (frames[mid].getBoundingClientRect().top <= 70) lo = mid; else hi = mid;
           }
-          send({type:'position',index:current});
+          return lo;
         };
+        const position = index => {
+          const frame = frames[index];
+          if (!frame) return;
+          const rect = frame.getBoundingClientRect();
+          load(frame);
+          send({type:'position',index,stamp:++stamp,top:-rect.top,bottom:innerHeight-rect.top});
+        };
+        window.__folioReadFrameReady = index => {
+          if (!pin && visibleIndex() === index) position(index);
+        };
+        window.__folioReadMetrics = () => {
+          const index = pin?.index ?? visibleIndex();
+          return {index,top:frames[index]?.getBoundingClientRect().top,y:pin?.y,scrollY,height:innerHeight};
+        };
+        window.addEventListener('resize',align);
         window.addEventListener('scroll', () => {
-          if (!scheduled) { scheduled = true; setTimeout(position, 100); }
+          if (programmedY !== null && Math.abs(programmedY - window.scrollY) < 0.5) return;
+          programmedY = null;
+          pin = null;
+          position(visibleIndex());
         }, {passive:true});
         for (const event of ['wheel','touchstart','pointerdown','keydown']) {
           window.addEventListener(event, () => send({type:'interaction'}), {passive:true});
         }
         send({type:'shellReady'});
       } else {
-        let previous = -1, scheduled = false;
+        const engine = window.__folioTextAnchor(document.body);
+        let retained = null, inset = 0, previous = -1, previousY = null, scheduled = false;
+        const anchorTop = () => retained?.startContainer.isConnected
+          ? retained.getBoundingClientRect().top + window.scrollY : null;
+        const anchoredY = () => {
+          const top = anchorTop();
+          return top === null ? null : Math.max(0,top - inset);
+        };
+        const capture = (top,bottom) => engine.capture({
+          left:0,right:innerWidth,top:Math.max(0,top),bottom
+        },getComputedStyle(document.body).direction === 'rtl');
+        const remember = (range,y) => {
+          retained = range;
+          inset = (anchorTop() ?? y) - y;
+          previousY = anchoredY();
+          return {anchor:engine.encode(range),y};
+        };
+        window.__folioReadLocation = () => ({anchor:engine.encode(retained),y:anchoredY()});
+        window.__folioReadCapture = (top,bottom) => remember(capture(top,bottom),top);
+        window.__folioReadTarget = (fragment,anchor) => {
+          const range = anchor ? engine.resolve(anchor) : null;
+          if (range) return remember(range,Math.max(0,range.getBoundingClientRect().top + window.scrollY - 12));
+          const element = fragment ? (document.getElementById(fragment) || document.getElementsByName(fragment)[0]) : null;
+          const y = element ? Math.max(0, element.getBoundingClientRect().top + window.scrollY) : 0;
+          return remember(capture(y,y + 600),y);
+        };
         const measure = () => {
           scheduled = false;
           if (!document.body) return;
@@ -169,16 +243,22 @@ enum ReaderDocumentBuilder {
             }
           }
           height = Math.max(1, height);
-          if (height !== previous) { previous = height; send({type:'height',height}); }
+          const y = anchoredY();
+          if (height !== previous || y !== previousY) {
+            previous = height;
+            previousY = y;
+            send({type:'height',height,y});
+          }
         };
-        const schedule = () => { if (!scheduled) {scheduled=true;requestAnimationFrame(measure);} };
+        const schedule = () => { if (!scheduled) {scheduled=true;setTimeout(measure,16);} };
         new ResizeObserver(schedule).observe(document.body);
         window.addEventListener('load', schedule);
         window.addEventListener('resize', schedule);
         if (document.fonts) document.fonts.ready.then(schedule);
-        window.__folioReadTarget = fragment => {
-          const element = fragment ? (document.getElementById(fragment) || document.getElementsByName(fragment)[0]) : null;
-          return element ? Math.max(0, element.getBoundingClientRect().top + window.scrollY) : 0;
+        window.__folioReadSetStyle = (font,dark) => {
+          applyPalette(dark);
+          document.body.style.setProperty('font-size',Math.min(36,Math.max(12,font))+'px','important');
+          measure();
         };
         for (const event of ['wheel','touchstart','pointerdown','keydown']) {
           window.addEventListener(event, () => send({type:'interaction'}), {passive:true});

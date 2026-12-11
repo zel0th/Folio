@@ -116,6 +116,67 @@ enum PagedReaderWebKitRegression {
         expect(ink > 100, "page snapshot contains visible dark text, not an empty white surface")
     }
 
+    /// The expected offset and glyph come from the original chapter, independently
+    /// of the JS encoder. No previous controller, page count or layout is reused.
+    static func checkTextRestoration(in window: NSWindow, book: URL) throws {
+        let source = book.appendingPathComponent("Глава вторая.xhtml")
+        let before = String(repeating: "Над рекой мерцал огонёк 🔖. ", count: 190) + "Неожиданный поворот. "
+        let after = String(repeating: " С каждой новой строкой пейзаж менялся.", count: 170)
+        let html = "<html lang='ru'><body><p>\(before)<em id='passage'>Якорь чтения</em>\(after)</p></body></html>"
+        try html.write(to: source, atomically: true, encoding: .utf8)
+        guard let seed = ReaderTextAnchor(message: ["offset": before.utf16.count,
+            "prefix": "Неожиданный поворот. ", "suffix": "Якорь чтения"]) else {
+            fatalError("Invalid text-anchor fixture")
+        }
+        let coordinator = EPUBPagedReader.Coordinator()
+        let pagination = ReaderPaginationController()
+        let view = EPUBPagedReader.makeWebView(coordinator: coordinator)
+        view.frame = window.contentView!.bounds
+        window.contentView = view
+        defer { EPUBPagedReader.dismantleNSView(view, coordinator: coordinator) }
+        var reported: [ReaderTextAnchor] = []
+        func configure(font: Double, spreads: Bool) {
+            coordinator.configure(root: book, chapters: [source], allowedDocuments: [source], revision: 0,
+                style: EPUBReaderStyle(fontSize: font, dark: false), target: source,
+                pagination: pagination, spreads: spreads, initialAnchor: seed,
+                onAnchor: { url, anchor in
+                    expect(url == source, "position belongs to the original chapter, not a generated wrapper")
+                    reported.append(anchor)
+                }, onNavigate: { _ in })
+        }
+        func visiblePassage(font: Int) -> Bool {
+            (evaluate("""
+                const m=window.__folioPagedMetrics?.(), node=document.getElementById('passage')?.firstChild;
+                if (!m || !node || parseFloat(getComputedStyle(node.parentElement).fontSize)!==\(font)) return false;
+                const range=document.createRange();range.setStart(node,0);range.setEnd(node,1);
+                const r=range.getBoundingClientRect();
+                return m.anchor?.offset===\(before.utf16.count) && r.width>0 && r.top>=m.top-2 && r.bottom<=m.bottom+2 &&
+                  Array.from({length:m.visiblePages},(_,i)=>m.canvasLeft+i*m.stride+m.gutter)
+                    .some(left=>r.left>=left-2 && r.right<=left+m.contentWidth+2);
+                """, in: view) as? Bool) == true
+        }
+        diagnostics = { "Cyrillic fixture location=\(pagination.location) offsets=\(reported.map(\.offset))" }
+        configure(font: 17, spreads: true)
+        eventually("fresh spread shows the exact Cyrillic glyph after supplementary Unicode characters") {
+            !pagination.location.isLoading && pagination.location.page > 1 && !reported.isEmpty && visiblePassage(font: 17)
+        }
+        expect(reported.allSatisfy { $0.offset == seed.offset && $0.suffix.hasPrefix("Якорь чтения") },
+               "initial first-page layout never overwrites the restored passage")
+        let spreadPage = pagination.location.page
+        configure(font: 29, spreads: false)
+        eventually("same reading glyph survives a different font and a single-page layout") {
+            pagination.location.visiblePages == 1 && pagination.location.page != spreadPage && visiblePassage(font: 29)
+        }
+        expect(reported.allSatisfy { $0.offset == seed.offset }, "reflow does not move the persisted anchor")
+        pagination.move(1)
+        eventually("turning the page reports later text") { (reported.last?.offset ?? 0) > seed.offset }
+        coordinator.select(source)
+        eventually("deliberate chapter navigation supersedes the restored passage") {
+            pagination.location.page == 1 && reported.last?.offset == 0
+        }
+        diagnostics = nil
+    }
+
     static func main() throws {
         setbuf(stdout, nil)
         NSApplication.shared.setActivationPolicy(.regular)
@@ -517,6 +578,7 @@ enum PagedReaderWebKitRegression {
         expect(reduced == true, "reduced motion changes pages without a fold or sliding text")
         eventually("reduced motion still advances by two pages") { reducedPagination.location.page == 3 && reducedPagination.location.endPage == 4 }
         EPUBPagedReader.dismantleNSView(reducedView, coordinator: reducedCoordinator)
+        try checkTextRestoration(in: window, book: book)
         let outside = root.appendingPathComponent("outside.xhtml")
         try "<p>Outside</p>".write(to: outside, atomically: true, encoding: .utf8)
         do {

@@ -97,6 +97,7 @@ enum FolioLocalization {
 По выбранной ссылке нет поддерживаемого изображения.|The selected link has no supported image.|Der gewählte Link enthält kein unterstütztes Bild.|Le lien sélectionné ne contient pas d’image prise en charge.|El enlace seleccionado no contiene una imagen compatible.
 Сайт перенаправляет загрузку слишком много раз.|The site redirected the download too many times.|Die Website hat den Download zu oft umgeleitet.|Le site a redirigé le téléchargement trop de fois.|El sitio redirigió la descarga demasiadas veces.
 Проверка изменений…|Checking changes…|Änderungen werden geprüft…|Vérification des modifications…|Comprobando cambios…
+Папка недоступна · Книг в кэше: %d|Folder unavailable · Cached books: %d|Ordner nicht verfügbar · Bücher im Cache: %d|Dossier indisponible · Livres en cache : %d|Carpeta no disponible · Libros en caché: %d
 Страницы|Pages|Seiten|Pages|Páginas
 Предыдущая страница|Previous page|Vorherige Seite|Page précédente|Página anterior
 Следующая страница|Next page|Nächste Seite|Page suivante|Página siguiente

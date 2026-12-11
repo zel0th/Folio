@@ -52,11 +52,13 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
 "$TEST_ROOT/paged-document-tests"
 
 swiftc -D FOLIO_READER_WEBKIT_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/ReaderTextAnchor.swift Sources/Folio/Views/ReaderTextAnchorScript.swift \
     Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/EPUBContinuousReader.swift \
     Tests/Integration/ReaderWebKitRegression.swift -o "$TEST_ROOT/reader-webkit-tests"
 "$TEST_ROOT/reader-webkit-tests"
 
 swiftc -D FOLIO_PAGED_READER_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    Sources/Folio/ReaderTextAnchor.swift Sources/Folio/Views/ReaderTextAnchorScript.swift \
     Sources/Folio/Views/ReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderDocumentBuilder.swift Sources/Folio/Views/PagedReaderCurlScript.swift \
     Sources/Folio/Views/EPUBPagedReader.swift Tests/Integration/PagedReaderWebKitRegression.swift \
     -o "$TEST_ROOT/paged-reader-tests"
@@ -102,7 +104,9 @@ swiftc -emit-library -emit-module -module-name FolioMetadata \
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
-    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/Views/LibraryTree.swift Tests/Integration/LibraryRegression.swift \
+    Sources/Folio/ReaderTextAnchor.swift Sources/Folio/ReadingPositionFile.swift \
+    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/Views/LibraryTree.swift \
+    Tests/Integration/LibraryRegression.swift Tests/Integration/ReadingPositionRegression.swift \
     -o "$TEST_ROOT/library-tests"
 python3 Scripts/make-fixtures.py
 "$TEST_ROOT/library-tests" "$PROJECT_ROOT/build/Fixtures"
@@ -132,6 +136,13 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
     "${LAYOUT_SOURCES[@]}" Tests/Integration/LayoutRegression.swift \
     -o "$TEST_ROOT/layout-tests"
+
+swiftc -parse-as-library -D FOLIO_RESUME_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    "${LAYOUT_SOURCES[@]}" Tests/Integration/ReaderResumeRegression.swift \
+    -o "$TEST_ROOT/reader-resume-tests"
+python3 Scripts/test-reader-resume.py "$TEST_ROOT/reader-resume-tests" "$PROJECT_ROOT/build/Fixtures"
 
 # Set preference and temporary-file roots before SwiftUI or Foundation starts.
 # The runner copies fixtures again and checks that its EPUBs remain unchanged.

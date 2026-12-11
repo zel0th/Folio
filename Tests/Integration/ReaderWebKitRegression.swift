@@ -71,7 +71,13 @@ enum ReaderWebKitRegression {
         \(paragraphs)</body></html>
         """
         try firstHTML.write(to: first, atomically: true, encoding: .utf8)
-        try "<html><body><h1>Second chapter</h1><p id='target'>Target anchor</p>\(paragraphs)</body></html>".write(to: second, atomically: true, encoding: .utf8)
+        let secondHTML = """
+        <html><body><h1>Second chapter</h1><p id='target'>Target anchor</p>
+        \(paragraphs)<p>В конце ряда стоял маяк 🗼.</p>
+        <p id='reading'>Здесь читатель <em>остановился</em> в середине длинной главы.</p>
+        \(paragraphs)</body></html>
+        """
+        try secondHTML.write(to: second, atomically: true, encoding: .utf8)
 
         let coordinator = EPUBContinuousReader.Coordinator()
         let webView = EPUBContinuousReader.makeWebView(coordinator: coordinator)
@@ -96,6 +102,8 @@ enum ReaderWebKitRegression {
         coordinator.allowedPaths = Set([first, second].map(ReaderDocumentBuilder.canonicalPath))
         var navigated: [URL] = []
         coordinator.onNavigate = { navigated.append($0) }
+        var positions: [(URL, ReaderTextAnchor)] = []
+        coordinator.onAnchor = { positions.append(($0,$1)) }
         coordinator.build(root: alias,
                           chapters: [alias.appendingPathComponent(first.lastPathComponent), alias.appendingPathComponent(second.lastPathComponent)],
                           style: EPUBReaderStyle(fontSize: 21, dark: false), target: first)
@@ -158,6 +166,57 @@ enum ReaderWebKitRegression {
         expect(webView.url == shellURL, "chapter links keep the continuous shell")
         expect((evaluate("return document.querySelectorAll('iframe')[1].getBoundingClientRect().height > 3000", in: webView) as? Bool) == true,
                "target chapter is fully expanded without inner pagination")
+
+        // Drive a real shell scroll. Calculate the expected glyph independently
+        // in the chapter's own origin, rather than invoking the reader's helpers.
+        func markerTop(in frame: WKFrameInfo) -> Double? {
+            evaluate("""
+                const range=document.createRange(), node=document.getElementById('reading').firstChild;
+                range.setStart(node,0);range.setEnd(node,1);
+                return range.getBoundingClientRect().top;
+                """, in: webView, frame: frame) as? Double
+        }
+        func markerIsVisible(_ frame: WKFrameInfo, index: Int) -> Bool {
+            guard let top = markerTop(in: frame),
+                  let frameTop = evaluate("return document.querySelectorAll('iframe')[\(index)].getBoundingClientRect().top", in: webView) as? Double
+            else { return false }
+            return (-1...40).contains(frameTop + top)
+        }
+        eventually("second chapter is available to the isolated frame probe") { probe.frames["Second chapter"] != nil }
+        let readingFrame = probe.frames["Second chapter"]!
+        guard let top = markerTop(in: readingFrame) else { fatalError("Missing Cyrillic marker") }
+        _ = evaluate("""
+            const frame = document.querySelectorAll('iframe')[1];
+            window.scrollTo(0,scrollY + frame.getBoundingClientRect().top + \(top) - 8);
+            """, in: webView)
+        eventually("scrolling records the visible Cyrillic glyph and its own chapter") {
+            guard let (source, anchor) = positions.last else { return false }
+            return ReaderDocumentBuilder.canonicalPath(source) == ReaderDocumentBuilder.canonicalPath(second)
+                && anchor.offset > 4000 && anchor.suffix.hasPrefix("Здесь читатель")
+        }
+        let saved = positions.last!.1
+        coordinator.setStyle(EPUBReaderStyle(fontSize: 29, dark: true))
+        eventually("reflow keeps the original glyph visible as preceding chapters grow") {
+            (evaluate("return getComputedStyle(document.body).fontSize", in: webView, frame: readingFrame) as? String) == "29px"
+                && markerIsVisible(readingFrame, index: 1)
+        }
+        expect(positions.last?.1 == saved && webView.url == shellURL, "font changes retain the same text anchor without reloading")
+
+        // Place the saved chapter outside the initial lazy load radius. Its
+        // earlier neighbours will expand asynchronously during restoration.
+        positions.removeAll()
+        probe.frames.removeValue(forKey: "Second chapter")
+        let late = Array(repeating: alias.appendingPathComponent(first.lastPathComponent), count: 11)
+            + [alias.appendingPathComponent(second.lastPathComponent)]
+        coordinator.build(root: alias, chapters: late, style: EPUBReaderStyle(fontSize: 16, dark: false),
+                          target: second, initialAnchor: saved)
+        eventually("a fresh shell restores the exact character in a late lazy chapter") {
+            guard let frame = probe.frames["Second chapter"], positions.last?.1 == saved else { return false }
+            return markerIsVisible(frame, index: 11)
+        }
+        pump(0.25)
+        expect(positions.allSatisfy { $0.1 == saved }, "programmatic scrolling must not overwrite the bookmark")
+        expect(markerIsVisible(probe.frames["Second chapter"]!, index: 11), "late height updates retain the reading position")
 
         // Both a symlink alias and a canonical source must address the same frame.
         coordinator.select(first.resolvingSymlinksInPath())

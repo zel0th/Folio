@@ -2,7 +2,7 @@ import Foundation
 import FolioCore
 import FolioMetadata
 
-private func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
     if try !condition() { fatalError(message) }
 }
 
@@ -26,6 +26,48 @@ struct LibraryRegression {
         let store = LibraryStore()
         while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
         try require(store.books.count == 1, "Library scans flat directory")
+        let lastKnown = store.books
+        let lastSelection = store.selection
+        let offlineFolder = temp.appendingPathComponent("Disconnected")
+        try fm.moveItem(at: library, to: offlineFolder)
+        store.refresh()
+        while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(store.books == lastKnown && store.selection == lastSelection && store.errorMessage == nil,
+                    "Refresh preserves the visible catalog and selection when the library disappears")
+        try require(store.status == LFormat("Папка недоступна · Книг в кэше: %d", 1), "Offline status distinguishes a cached catalog from a live scan")
+        let offlineTab = LibraryStore()
+        while offlineTab.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(offlineTab.books == lastKnown && offlineTab.status == store.status, "A library window opened offline retains cached books after refresh")
+        // Exercise the normal saved-folder startup path without touching the
+        // user's defaults or relying on a mounted security-scoped bookmark.
+        let defaults = UserDefaults.standard
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var offlineArguments = arguments
+        offlineArguments["libraryFolderPath"] = canonicalBookPath(library)
+        offlineArguments["libraryBookmark"] = Data("unresolvable".utf8)
+        defaults.setVolatileDomain(offlineArguments, forName: UserDefaults.argumentDomain)
+        unsetenv("FOLIO_LIBRARY")
+        let restoredFolder = LibraryStore()
+        setenv("FOLIO_LIBRARY", library.path, 1)
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        while restoredFolder.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(sameBookURL(restoredFolder.libraryURL, library) && restoredFolder.books == lastKnown,
+                    "An unresolvable bookmark still finds the local catalog by the last selected path")
+        offlineTab.libraryURL = temp.appendingPathComponent("Other/Library")
+        offlineTab.refresh()
+        while offlineTab.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(offlineTab.books.isEmpty && offlineTab.selection == nil, "Switching to a different unavailable location never reuses the displayed catalog")
+        try fm.createDirectory(at: library, withIntermediateDirectories: false)
+        store.refresh()
+        while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(store.books.isEmpty && store.selection == nil && store.status == LFormat("Книг: %d", 0),
+                    "A readable empty folder authoritatively clears the library and offline status")
+        try fm.removeItem(at: library)
+        try fm.moveItem(at: offlineFolder, to: library)
+        store.refresh()
+        while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
+        try require(store.books == lastKnown && store.selection == lastSelection, "Reconnected library is available again")
+        print("PASS library availability: offline refresh and startup, same-named folder isolation, accessible empty folder and reconnection")
         let otherTab = LibraryStore()
         while otherTab.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
         otherTab.query = "Independent query"
@@ -125,5 +167,6 @@ struct LibraryRegression {
         try require(try Data(contentsOf: renamed) == originalBytes, "External changes preserved")
         store.editor = nil
         print("PASS library scan, editor, repeated preview, binary resource, optimization, metadata merge, save+rename, backup, collision and concurrent-change integration")
+        try await ReadingPositionRegression.run(fixtures: fixtures, root: temp)
     }
 }

@@ -62,6 +62,7 @@ private final class LibraryCoverDataCache: @unchecked Sendable {
 struct LibraryScan: Sendable {
     var books: [BookItem] = []
     var failures: [String] = []
+    var folderUnavailable = false
     var cacheHits = 0
     var parsedFiles = 0
 }
@@ -129,9 +130,12 @@ actor LibraryCatalogCache {
     /// Provisional last-known catalog, without enumerating/stat-ing the book
     /// volume. The app always follows this with a background validation scan.
     func startupSnapshot(in folder: URL) -> [BookItem] {
-        let path = Self.path(folder)
-        return Self.sorted(catalog(for: path).entries.map {
-            book(name: $0.key, entry: $0.value, folderPath: path)
+        snapshot(of: catalog(for: Self.path(folder)))
+    }
+
+    private func snapshot(of catalog: Catalog) -> [BookItem] {
+        Self.sorted(catalog.entries.map {
+            book(name: $0.key, entry: $0.value, folderPath: catalog.folderPath)
         })
     }
 
@@ -152,10 +156,15 @@ actor LibraryCatalogCache {
     func scan(_ folder: URL, onProgress: (@Sendable ([BookItem]) -> Void)? = nil) -> LibraryScan {
         let folderPath = Self.path(folder)
         let previous = catalog(for: folderPath)
+        // Only a successful enumeration can confirm deletions. Never replace
+        // the index or prune covers when a volume cannot be read.
+        func unavailable(_ error: Error) -> LibraryScan {
+            LibraryScan(books: snapshot(of: previous), failures: [error.localizedDescription], folderUnavailable: true)
+        }
         var result = LibraryScan()
         let files: [File]
         do { files = try Self.files(in: folder) }
-        catch { result.failures.append(error.localizedDescription); return result }
+        catch { return unavailable(error) }
 
         // One directory listing avoids a second per-book image-file stat.
         let availableCovers = Set((try? FileManager.default.contentsOfDirectory(atPath: coverDirectory(for: folderPath).path)) ?? [])
@@ -180,7 +189,7 @@ actor LibraryCatalogCache {
                     let entry = try autoreleasepool {
                         let document = try EPUBDocument(url: file.url)
                         let cover = Self.thumbnail(document.coverData)
-                        guard let after = Self.stamp(file.url), after == file.stamp else {
+                        guard let after = try Self.stamp(file.url), after == file.stamp else {
                             throw CocoaError(.fileReadUnknown)
                         }
                         return Entry(stamp: after, metadata: document.metadata,
@@ -197,6 +206,11 @@ actor LibraryCatalogCache {
             }
         }
 
+        if !result.failures.isEmpty {
+            // The volume may have disappeared while we were parsing EPUBs.
+            do { _ = try FileManager.default.contentsOfDirectory(atPath: folder.path) }
+            catch { return unavailable(error) }
+        }
         let updated = Catalog(version: Self.version, folderPath: folderPath, entries: entries)
         remember(updated)
         if changed || previous.entries.count != entries.count {
@@ -310,13 +324,15 @@ actor LibraryCatalogCache {
     private static func files(in folder: URL) throws -> [File] {
         try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
             .filter { $0.pathExtension.lowercased() == "epub" }
-            .compactMap { url in stamp(url).map { File(url: url, stamp: $0) } }
+            .compactMap { url in try stamp(url).map { File(url: url, stamp: $0) } }
     }
 
-    private static func stamp(_ url: URL) -> FileStamp? {
+    private static func stamp(_ url: URL) throws -> FileStamp? {
         var value = stat()
-        guard url.path.withCString({ lstat($0, &value) }) == 0,
-              (value.st_mode & S_IFMT) == S_IFREG else { return nil }
+        guard url.path.withCString({ lstat($0, &value) }) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard (value.st_mode & S_IFMT) == S_IFREG else { return nil }
         return FileStamp(size: Int64(value.st_size),
                          modificationSeconds: Int64(value.st_mtimespec.tv_sec),
                          modificationNanoseconds: Int64(value.st_mtimespec.tv_nsec),

@@ -121,12 +121,30 @@ struct LibraryCacheRegression {
         // A provisional startup snapshot remains useful even while the volume
         // is unavailable. The verified API continues to reject missing files.
         let offlineLibrary = root.appendingPathComponent("Books-offline")
+        let offlineDirectory = root.appendingPathComponent("OfflineCache")
+        try fm.copyItem(at: cacheDirectory, to: offlineDirectory)
         try fm.moveItem(at: library, to: offlineLibrary)
-        let offlineCache = LibraryCatalogCache(cacheDirectory: cacheDirectory)
+        let offlineCache = LibraryCatalogCache(cacheDirectory: offlineDirectory)
         let provisional = await offlineCache.startupSnapshot(in: library)
         let verified = await offlineCache.cachedSnapshot(in: library)
         try require(provisional.count == count && verified.isEmpty, "Startup reads the saved index without enumerating the library volume")
+        let offline = await offlineCache.scan(library)
+        try require(offline.folderUnavailable && !offline.failures.isEmpty && offline.books == provisional && offline.parsedFiles == 0,
+                    "An unavailable volume retains the last catalog even after validation finishes")
+        let reloaded = LibraryCatalogCache(cacheDirectory: offlineDirectory)
+        let retained = await reloaded.startupSnapshot(in: library)
+        try require(retained == provisional && retained.first?.coverData != nil, "An unavailable scan preserves the disk index and its covers")
+        let other = await reloaded.scan(root.appendingPathComponent("Other/Books"))
+        try require(other.folderUnavailable && other.books.isEmpty, "A different unavailable folder with the same name never inherits this catalog")
+        try fm.createDirectory(at: library, withIntermediateDirectories: false)
+        let available = await reloaded.scan(library)
+        try require(!available.folderUnavailable && available.books.isEmpty && available.failures.isEmpty, "An accessible empty folder clears the previous catalog")
+        let afterEmpty = await LibraryCatalogCache(cacheDirectory: offlineDirectory).startupSnapshot(in: library)
+        try require(afterEmpty.isEmpty, "Confirmed removals survive a restart")
+        try fm.removeItem(at: library)
         try fm.moveItem(at: offlineLibrary, to: library)
+        let backOnline = await reloaded.scan(library)
+        try require(!backOnline.folderUnavailable && backOnline.books.count == count, "A reconnected library is scanned again")
 
         // A fresh cache path avoids an already loaded in-memory thumbnail.
         // Damaged images are rejected lazily and restored by the next scan.

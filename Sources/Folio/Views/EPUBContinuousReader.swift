@@ -10,6 +10,8 @@ struct EPUBContinuousReader: NSViewRepresentable {
     let revision: Int
     let readerStyle: EPUBReaderStyle
     let allowedDocuments: [URL]
+    var initialAnchor: ReaderTextAnchor? = nil
+    var onAnchor: ((URL, ReaderTextAnchor) -> Void)? = nil
     let onNavigate: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -24,6 +26,9 @@ struct EPUBContinuousReader: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "folioReader")
         configuration.userContentController.addUserScript(WKUserScript(
+            source: ReaderTextAnchorScript.source, injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false, in: .defaultClient))
+        configuration.userContentController.addUserScript(WKUserScript(
             source: ReaderDocumentBuilder.clientScript, injectionTime: .atDocumentEnd,
             forMainFrameOnly: false, in: .defaultClient))
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -37,13 +42,15 @@ struct EPUBContinuousReader: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.onNavigate = onNavigate
+        coordinator.onAnchor = onAnchor
         coordinator.allowedPaths = Set(allowedDocuments.map(ReaderDocumentBuilder.canonicalPath))
-        let buildKey = "\(rootURL.path)|\(revision)|\(readerStyle)|" + chapterURLs.map(\.path).joined(separator: "\n")
+        let buildKey = "\(rootURL.path)|\(revision)|" + chapterURLs.map(\.path).joined(separator: "\n")
         if coordinator.buildKey != buildKey {
             coordinator.buildKey = buildKey
-            coordinator.build(root: rootURL, chapters: chapterURLs, style: readerStyle, target: url)
-        } else if coordinator.selectionKey != url.absoluteString {
-            coordinator.select(url)
+            coordinator.build(root: rootURL, chapters: chapterURLs, style: readerStyle, target: url, initialAnchor: initialAnchor)
+        } else {
+            coordinator.setStyle(readerStyle)
+            if coordinator.selectionKey != url.absoluteString { coordinator.select(url) }
         }
     }
 
@@ -61,16 +68,27 @@ struct EPUBContinuousReader: NSViewRepresentable {
         var selectionKey: String?
         var allowedPaths = Set<String>()
         var onNavigate: ((URL) -> Void)?
+        var onAnchor: ((URL, ReaderTextAnchor) -> Void)?
         private var output: ReaderDocumentBuilder.Output?
         private var frameInfos: [String: WKFrameInfo] = [:]
         private var shellReady = false
         private var generation = 0
         private var pendingTarget: URL?
+        private var pendingAnchor: ReaderTextAnchor?
+        private var currentStyle = EPUBReaderStyle(fontSize: 19, dark: false)
+        private var positionVersion = 0
         private var applyingTarget = false
         private var task: Task<Void, Never>?
         private var worker: Task<ReaderDocumentBuilder.Output, Error>?
 
-        func build(root: URL, chapters: [URL], style: EPUBReaderStyle, target: URL) {
+        #if FOLIO_RESUME_TESTS
+        func frameForRegression(index: Int) -> WKFrameInfo? {
+            guard let output, output.chapters.indices.contains(index) else { return nil }
+            return frameInfos[ReaderDocumentBuilder.canonicalPath(output.chapters[index].wrapperURL)]
+        }
+        #endif
+
+        func build(root: URL, chapters: [URL], style: EPUBReaderStyle, target: URL, initialAnchor: ReaderTextAnchor? = nil) {
             task?.cancel()
             worker?.cancel()
             generation += 1
@@ -82,6 +100,9 @@ struct EPUBContinuousReader: NSViewRepresentable {
             frameInfos = [:]
             selectionKey = target.absoluteString
             pendingTarget = target
+            pendingAnchor = initialAnchor
+            currentStyle = style
+            positionVersion += 1
             applyingTarget = false
             let worker = Task.detached(priority: .userInitiated) {
                 try ReaderDocumentBuilder.build(rootURL: root, chapters: chapters, style: style, token: UUID().uuidString)
@@ -97,7 +118,8 @@ struct EPUBContinuousReader: NSViewRepresentable {
                     webView.stopLoading()
                     self.output?.removeGeneratedFiles()
                     self.output = result
-                    webView.loadFileURL(result.shellURL, allowingReadAccessTo: root)
+                    webView.loadFileURL(result.shellURL.standardizedFileURL.resolvingSymlinksInPath(),
+                                        allowingReadAccessTo: root.standardizedFileURL.resolvingSymlinksInPath())
                 } catch {
                     guard let self, self.generation == version, !Task.isCancelled else { return }
                     let message = ReaderDocumentBuilder.escape(L("Не удалось открыть режим чтения."))
@@ -113,13 +135,31 @@ struct EPUBContinuousReader: NSViewRepresentable {
             output?.removeGeneratedFiles()
             output = nil
             onNavigate = nil
+            onAnchor = nil
+            frameInfos.removeAll()
+            positionVersion += 1
         }
 
         func select(_ url: URL) {
             selectionKey = url.absoluteString
             pendingTarget = url
+            pendingAnchor = nil
+            positionVersion += 1
             applyingTarget = false
             attemptTarget()
+        }
+
+        func setStyle(_ style: EPUBReaderStyle) {
+            guard currentStyle != style else { return }
+            currentStyle = style
+            if shellReady { applyStyle(in: nil) }
+            for frame in frameInfos.values { applyStyle(in: frame) }
+        }
+
+        private func applyStyle(in frame: WKFrameInfo?) {
+            webView?.callAsyncJavaScript("window.__folioReadSetStyle(font, dark)",
+                arguments: ["font": currentStyle.fontSize, "dark": currentStyle.dark],
+                in: frame, in: .defaultClient, completionHandler: nil)
         }
 
         private func attemptTarget() {
@@ -129,18 +169,56 @@ struct EPUBContinuousReader: NSViewRepresentable {
             webView.callAsyncJavaScript("window.__folioReadGo(index)", arguments: ["index": chapter.index], in: nil, in: .defaultClient, completionHandler: nil)
             guard let frame = frameInfos[ReaderDocumentBuilder.canonicalPath(chapter.wrapperURL)] else { return }
             applyingTarget = true
-            let version = generation
+            let version = positionVersion
             let fragment = URLComponents(url: target, resolvingAgainstBaseURL: false)?.fragment ?? ""
-            webView.callAsyncJavaScript("return window.__folioReadTarget(fragment)", arguments: ["fragment": fragment], in: frame, in: .defaultClient) { [weak self] result in
-                guard let self, self.generation == version, self.pendingTarget == target else { return }
-                let y: Double
-                if case .success(let value) = result, let number = value as? NSNumber, number.doubleValue.isFinite { y = number.doubleValue } else { y = 0 }
+            let arguments: [String: Any] = ["fragment": fragment, "anchor": pendingAnchor.map { $0.arguments as Any } ?? NSNull()]
+            webView.callAsyncJavaScript("return window.__folioReadTarget(fragment, anchor)", arguments: arguments, in: frame, in: .defaultClient) { [weak self] result in
+                guard let self, self.positionVersion == version, self.pendingTarget == target else { return }
+                guard case .success(let value) = result, let location = value as? [String: Any],
+                      let y = location["y"] as? Double, y.isFinite else {
+                    self.cancelTarget()
+                    return
+                }
+                if let anchor = ReaderTextAnchor(message: location["anchor"]) { self.onAnchor?(chapter.sourceURL, anchor) }
                 self.webView?.callAsyncJavaScript("window.__folioReadAnchor(index, y)", arguments: ["index": chapter.index, "y": y], in: nil, in: .defaultClient) { [weak self] _ in
-                    guard let self, self.generation == version, self.pendingTarget == target else { return }
+                    guard let self, self.positionVersion == version, self.pendingTarget == target else { return }
                     self.pendingTarget = nil
+                    self.pendingAnchor = nil
                     self.applyingTarget = false
                 }
             }
+        }
+
+        // The shell and each chapter have separate file origins. Pass only the
+        // visible rectangle to the correct frame through the isolated world.
+        private func recordPosition(_ body: [String: Any], in output: ReaderDocumentBuilder.Output) {
+            guard pendingTarget == nil, let index = body["index"] as? Int, output.chapters.indices.contains(index),
+                  let top = body["top"] as? Double, top.isFinite, let bottom = body["bottom"] as? Double,
+                  bottom.isFinite, bottom > top, let stamp = body["stamp"] as? Int else { return }
+            let chapter = output.chapters[index]
+            positionVersion += 1
+            let version = positionVersion
+            guard let frame = frameInfos[ReaderDocumentBuilder.canonicalPath(chapter.wrapperURL)] else { return }
+            webView?.callAsyncJavaScript("return window.__folioReadCapture(top, bottom)",
+                arguments: ["top": top, "bottom": bottom], in: frame, in: .defaultClient) { [weak self] result in
+                guard let self, self.positionVersion == version, self.pendingTarget == nil,
+                      case .success(let value) = result, let location = value as? [String: Any],
+                      let y = location["y"] as? Double, y.isFinite else { return }
+                self.webView?.callAsyncJavaScript("window.__folioReadPin(index, y, stamp)",
+                    arguments: ["index": index, "y": y, "stamp": stamp], in: nil, in: .defaultClient, completionHandler: nil)
+                if let anchor = ReaderTextAnchor(message: location["anchor"]) { self.onAnchor?(chapter.sourceURL, anchor) }
+                if self.selectionKey != chapter.sourceURL.absoluteString {
+                    self.selectionKey = chapter.sourceURL.absoluteString
+                    self.onNavigate?(chapter.sourceURL)
+                }
+            }
+        }
+
+        private func cancelTarget() {
+            if pendingTarget != nil { positionVersion += 1 }
+            pendingTarget = nil
+            pendingAnchor = nil
+            applyingTarget = false
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -151,21 +229,12 @@ struct EPUBContinuousReader: NSViewRepresentable {
                 switch type {
                 case "shellReady":
                     shellReady = true
+                    applyStyle(in: nil)
                     attemptTarget()
                 case "position":
-                    guard pendingTarget == nil, let index = body["index"] as? Int, output.chapters.indices.contains(index) else { return }
-                    let source = output.chapters[index].sourceURL
-                    if selectionKey != source.absoluteString {
-                        selectionKey = source.absoluteString
-                        let version = generation
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self, self.generation == version else { return }
-                            self.onNavigate?(source)
-                        }
-                    }
+                    recordPosition(body, in: output)
                 case "interaction":
-                    pendingTarget = nil
-                    applyingTarget = false
+                    cancelTarget()
                 default: break
                 }
                 return
@@ -176,13 +245,18 @@ struct EPUBContinuousReader: NSViewRepresentable {
                 // WebKit's render coordinates have practical bounds; malformed book
                 // CSS must not allocate an unbounded iframe layout surface.
                 let value = min(16_000_000, max(1, height.doubleValue))
-                webView?.callAsyncJavaScript("window.__folioReadHeight(index, height)", arguments: ["index": chapter.index, "height": value], in: nil, in: .defaultClient, completionHandler: nil)
+                let arguments: [String: Any] = ["index": chapter.index, "height": value, "y": body["y"] ?? NSNull()]
+                webView?.callAsyncJavaScript("window.__folioReadHeight(index, height, y)", arguments: arguments, in: nil, in: .defaultClient, completionHandler: nil)
             } else if type == "chapterReady" {
                 frameInfos[ReaderDocumentBuilder.canonicalPath(chapter.wrapperURL)] = message.frameInfo
+                applyStyle(in: message.frameInfo)
                 attemptTarget()
+                if pendingTarget == nil {
+                    webView?.callAsyncJavaScript("window.__folioReadFrameReady(index)", arguments: ["index": chapter.index],
+                        in: nil, in: .defaultClient, completionHandler: nil)
+                }
             } else if type == "interaction" {
-                pendingTarget = nil
-                applyingTarget = false
+                cancelTarget()
             }
         }
 

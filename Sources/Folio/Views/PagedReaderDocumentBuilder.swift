@@ -109,16 +109,22 @@ enum PagedReaderDocumentBuilder {
       }
       while (book.body.firstChild) content.append(book.body.firstChild);
       source.remove();
+      const anchors = window.__folioTextAnchor(content);
       const send = body => window.webkit.messageHandlers.folioPages.postMessage(body);
       let page = 0, count = 1, stride = 1, gutter = 40, ready = false, rtl = false, resizeTimer = 0;
       let spreads = false, visiblePages = 1, canvasLeft = 0, canvasWidth = 1, top = 32, contentHeight = 500;
-      let readingAnchor = null;
+      let readingAnchor = null, request = 0;
       let wheelAmount = 0, wheelTimer = 0, lastWheelTurn = 0;
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
       const endPage = () => Math.min(count,page + visiblePages);
-      const announce = () => send({type:'position',page:page + 1,endPage:endPage(),count,visiblePages,rtl});
+      const announce = didNavigate => {
+        if (!request) return;
+        const position = {type:'position',request,page:page + 1,endPage:endPage(),count,visiblePages,rtl};
+        if (didNavigate && readingAnchor) position.anchor = anchors.encode(readingAnchor);
+        send(position);
+      };
       const alignedPage = target => Math.floor(Math.max(0,Math.min(count - 1,Math.floor(target))) / visiblePages) * visiblePages;
-      const go = (target, animated = false, preservingAnchor = false) => {
+      const go = (target, animated = false, preservingAnchor = false, restoredRange = null) => {
         if (!Number.isFinite(target)) return;
         const next = alignedPage(target), direction = Math.sign(next - page);
         if (animated && direction && !reducedMotion.matches) {
@@ -131,22 +137,15 @@ enum PagedReaderDocumentBuilder {
         content.style.transition = 'none';
         content.style.transform = `translateX(${(rtl ? 1 : -1) * page * stride}px)`;
         window.scrollTo(0,0);
-        announce();
-        if (ready && !preservingAnchor) readingAnchor = capture();
+        if (ready && !preservingAnchor) readingAnchor = restoredRange || capture();
+        announce(!preservingAnchor);
       };
       const capture = () => {
         if (!ready) return null;
-        const x = rtl ? canvasLeft + canvasWidth - gutter - 8 : canvasLeft + gutter + 8;
-        const lineHeight = parseFloat(getComputedStyle(content).lineHeight) || 31;
-        for (const offset of [0.55,1.55,2.55]) {
-          const selection = document.caretRangeFromPoint?.(x,top + lineHeight * offset);
-          if (selection && content.contains(selection.startContainer)) {
-            const range = selection.cloneRange();
-            if (range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset < range.startContainer.length) {
-              range.setEnd(range.startContainer,range.startOffset + 1);
-            }
-            return range;
-          }
+        for (let slot = 0; slot < visiblePages; slot++) {
+          const left = canvasLeft + (rtl ? visiblePages - slot - 1 : slot) * stride + gutter;
+          const range = anchors.capture({left,top,right:left + stride - 2 * gutter,bottom:top + contentHeight},rtl);
+          if (range) return range;
         }
         return null;
       };
@@ -216,15 +215,23 @@ enum PagedReaderDocumentBuilder {
         const anchor = retainedAnchor(); spreads = !!twoPages; applyStyle(font,dark); layout(anchor);
       };
       window.__folioPagedGo = (target,animated = false) => { go(target,animated); return page + 1; };
-      window.__folioPagedTarget = (fragment,last,progress = null) => {
+      window.__folioPagedTarget = (fragment,last,anchor = null,requestID = request) => {
+        request = requestID;
         if (last) { go(count - 1); return; }
-        if (Number.isFinite(progress)) { go(Math.round(progress * (count - 1))); return; }
+        const range = anchor && anchors.resolve(anchor);
+        if (range) {
+          // Keep the original reading character, even when it lands in the
+          // middle of the second page after a font or layout change.
+          const rect = range.getClientRects()[0];
+          if (rect) { go(rectPage(rect,page * stride),false,false,range); return; }
+        }
         const element = fragment ? (document.getElementById(fragment) || document.getElementsByName(fragment)[0]) : null;
         if (!element) { go(0); return; }
         const rect = element.getClientRects()[0] || element.getBoundingClientRect();
         go(rectPage(rect,page * stride));
       };
       window.__folioPagedMetrics = () => ({page:page + 1,endPage:endPage(),count,visiblePages,stride,pageWidth:stride,
+        anchor:readingAnchor && anchors.encode(readingAnchor),
         contentWidth:stride - 2 * gutter,gutter,top,bottom:top + contentHeight,canvasLeft,canvasWidth,rtl,width:window.innerWidth,height:window.innerHeight});
       const turn = delta => {
         if (delta !== -1 && delta !== 1) return;

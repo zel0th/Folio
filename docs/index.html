@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Folio is a native EPUB library, reader and editor for Apple silicon Macs. Resume the same passage across reading modes, organize editions and edit books locally.">
+  <title>Folio for Mac — EPUB library, reader and editor</title>
+  <link rel="icon" href="folio.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --ink: #252c29;
+      --subtle: #555f5b;
+      --accent: #a23a13;
+      --rule: #d9d8ce;
+      --paper: #faf9f4;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      font: 100%/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    * { box-sizing: border-box; }
+    body, h1, h2, h3, p, figure, ol { margin: 0; }
+    a { color: var(--accent); text-underline-offset: .23em; }
+    a:hover { text-decoration-thickness: 2px; }
+    a:focus-visible { outline: 3px solid #147892; outline-offset: 5px; border-radius: 3px; }
+    ::selection { background: #ffdaad; color: #302519; }
+    .wrap { width: min(72rem, 90%); margin-inline: auto; }
+    .skip { position: absolute; top: -10rem; padding: .6rem 1rem; background: white; }
+    .skip:focus { top: .25rem; left: 1rem; z-index: 1; }
+    header, nav, .brand, .actions, footer, .button { display: flex; align-items: center; }
+    header, footer { justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+    header { padding-block: 1.25rem; border-bottom: 1px solid var(--rule); }
+    .brand { gap: .65rem; font: 700 1.8rem/1 var(--serif); letter-spacing: -.045em; }
+    nav { flex-wrap: wrap; gap: clamp(1rem, 3vw, 2.3rem); }
+    nav a { color: var(--ink); text-decoration: none; font-weight: 550; font-size: .95rem; }
+    nav a:hover { color: var(--accent); text-decoration: underline; }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 500; line-height: 1.08; text-wrap: balance; }
+    h1 { margin-block: 1.1rem 1.4rem; font-size: clamp(3.3rem, 6.2vw, 5.6rem); letter-spacing: -.055em; }
+    h1 em { color: var(--accent); }
+    h2 { font-size: clamp(2.25rem, 4vw, 3.4rem); letter-spacing: -.04em; }
+    h3 { font-size: 1.65rem; letter-spacing: -.025em; margin-bottom: .7rem; }
+    p, li { color: var(--subtle); }
+    .eyebrow { font: 650 .76rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .13em; text-transform: uppercase; color: var(--accent); }
+    .hero { padding-block: clamp(3.35rem, 7.7vw, 6.75rem); display: grid; grid-template-columns: 1fr 1.1fr; gap: 5%; align-items: center; }
+    .intro { max-width: 30rem; font-size: 1.14rem; line-height: 1.6; }
+    .actions { flex-wrap: wrap; gap: 1.4rem; margin-block: 2rem .85rem; font-weight: 600; font-size: .96rem; }
+    .button { padding: .88rem 1.24rem; gap: .68rem; border-radius: .65rem; color: white; background: var(--accent); text-decoration: none; box-shadow: 0 2px 3px #641d0920; }
+    .button:hover { background: #822809; }
+    .small, footer { font-size: .87rem; }
+    .illustration { display: block; width: 100%; height: auto; }
+    .features { border-top: 1px solid var(--rule); padding-block: clamp(3rem, 6vw, 5.3rem); }
+    .columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(1.8rem, 4vw, 4.2rem); margin-top: 2.6rem; }
+    .columns svg { display: block; width: 2.15rem; height: 2.15rem; margin-bottom: 1.1rem; color: var(--accent); }
+    .install { background: #ecefe8; border-block: 1px solid #d7ddd4; }
+    .setup { display: grid; grid-template-columns: 1fr 1.35fr; gap: 6%; padding-block: clamp(3rem, 6vw, 5rem); }
+    .setup h2 { margin: .8rem 0 1rem; }
+    .setup p { max-width: 25rem; }
+    .setup p + p { margin-top: 1rem; }
+    ol { padding: 0 0 0 1.5rem; }
+    li { padding-left: .6rem; }
+    li + li { margin-top: 1.4rem; }
+    li::marker { color: var(--accent); font: italic 1.25rem var(--serif); }
+    strong { font-weight: 600; color: var(--ink); }
+    code, kbd { font: .93em ui-monospace, Menlo, monospace; color: var(--ink); }
+    footer { padding-block: 1.8rem; color: var(--subtle); }
+    footer a + a { margin-left: 1.4rem; }
+    @media (max-width: 53rem) {
+      .hero, .columns, .setup { grid-template-columns: 1fr; gap: 2.3rem; }
+      .hero { padding-bottom: 2.25rem; }
+      .intro, .setup p { max-width: 37rem; }
+      .illustration { max-width: 35rem; margin-inline: auto; }
+      .columns { margin-top: 2rem; }
+      .columns p { max-width: 42rem; }
+    }
+    @media (max-width: 28rem) {
+      .brand { font-size: 1.5rem; }
+      .brand img { width: 2rem; height: 2rem; }
+      nav a, .actions { font-size: .875rem; }
+      nav, .actions { gap: .85rem; }
+      h1 { font-size: 2.95rem; }
+      .intro { font-size: 1.06rem; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <div class="brand"><img src="folio.svg" width="40" height="40" alt="">Folio</div>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/zel0th/Folio">Source <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="headline">
+      <div>
+        <p class="eyebrow">EPUB reader &amp; editor for Mac</p>
+        <h1 id="headline">Pick up at the <em>same passage.</em></h1>
+        <p class="intro">Folio keeps your EPUB library in a folder you choose. Read a two-page spread, switch to continuous scroll, or close the app for the night. Your place stays with the text.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/zel0th/Folio/releases/download/v0.4.2/Folio-0.4.2-macOS-arm64.zip">
+            <svg width="19" height="19" viewBox="0 0 20 20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" fill="none" aria-hidden="true">
+              <path d="M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4"/>
+            </svg>
+            Download for Mac
+          </a>
+          <a href="https://github.com/zel0th/Folio/releases/tag/v0.4.2">Release notes</a>
+        </div>
+        <p class="small">Folio 0.4.2 &nbsp;·&nbsp; Apple silicon &nbsp;·&nbsp; macOS 14 or later</p>
+      </div>
+      <svg class="illustration" viewBox="0 0 600 465" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <linearGradient id="left">
+            <stop stop-color="#fffdf4"/><stop offset=".76" stop-color="#fffefa"/><stop offset="1" stop-color="#ebdfc9"/>
+          </linearGradient>
+          <linearGradient id="right">
+            <stop stop-color="#e1d6c1"/><stop offset=".1" stop-color="#f9f6e9"/><stop offset=".4" stop-color="#fffdf4"/><stop offset="1" stop-color="#fffef8"/>
+          </linearGradient>
+          <filter id="shade" x="-30%" y="-30%" width="160%" height="180%">
+            <feDropShadow dx="2" dy="15" stdDeviation="12" flood-color="#3e271a" flood-opacity=".22"/>
+          </filter>
+        </defs>
+        <g transform="rotate(-5 300 232)">
+          <path filter="url(#shade)" fill="#933510" d="M48 58q120-15 252 15 127-30 252-15v338q-136-14-245 12h-14Q179 382 48 396Z"/>
+          <path fill="#ddd1b9" stroke="#c4af91" d="M57 54q145-18 243 14 97-32 243-14v331q-151-14-243 14-98-28-243-14Z"/>
+          <path fill="#f3ead4" stroke="#c6b9a0" d="M60 51q143-17 240 13 94-30 240-13v329q-151-14-240 15-98-29-240-15Z"/>
+          <path fill="url(#left)" stroke="#ddcfb6" d="M65 46q142-17 235 17v328q-97-34-235-16Z"/>
+          <path fill="url(#right)" stroke="#ddcfb6" d="M300 63q94-34 235-17v329q-137-18-235 16Z"/>
+          <path fill="#c04410" d="M474 42h24v68l-12-9-12 9Z"/>
+          <g fill="#2d4545" font-family="Georgia, serif">
+            <text x="181" y="88" font-size="10" text-anchor="middle" letter-spacing="3">CHAPTER III</text>
+            <text x="181" y="123" font-size="23" text-anchor="middle">The Narrows</text>
+            <circle cx="160" cy="210" r="43" fill="#f6ac54"/>
+            <path fill="#adc2bb" d="M91 262v-37l32 7 14 7 51-16 24 4 16-20 18 8 23-5v52Z"/>
+            <path fill="#597e7b" d="m91 211 18 7 19 21 10 3 8 20H91Zm178-33-14 7-14 28-25 7-24 24-24 6-6 12h107Z"/>
+            <path fill="#294d4d" d="m269 215-11 17-22 5-15 16-28 9h76Z"/>
+            <path fill="#fff9e9" stroke="#2d4545" stroke-width="1.5" d="M203 232l5-49h10l5 42-11 5Z"/>
+            <path d="M205 181h16v4h-16Zm-1-12 9-8 9 8Zm4 1h2v10h-2Zm8 0h2v10h-2Zm-4 27h2v6h-2Z"/>
+            <path d="m100 251 39 3m10 2 13-1m76-8 20-5m-48-7 19-8m-11 21 15-2" stroke="#fff9e9" fill="none"/>
+            <path d="M107 176q6-5 12 0 3-8 11-8m18-18q6-3 9 1 4-5 9-4" fill="none" stroke="#2d4545" stroke-width="1.8"/>
+            <text x="93" y="295" font-size="14">At dusk we left the bay,</text>
+            <text x="93" y="317" font-size="14">the hills already blue.</text>
+            <text x="181" y="351" font-size="11" text-anchor="middle">42</text>
+            <g font-size="14">
+              <text x="332" y="101">Between the islands</text>
+              <text x="332" y="123">the current turned. A bell</text>
+              <text x="332" y="145">rang twice across the water.</text>
+              <path fill="#ffdda5" d="M329 168h171v19H329Z"/>
+              <text x="332" y="182" font-style="italic">Then the light came on.</text>
+              <text x="332" y="219">For a moment the white</text>
+              <text x="332" y="241">tower seemed to float above</text>
+              <text x="332" y="263">the dark ridge. We let the</text>
+              <text x="332" y="285">sails go slack and listened</text>
+              <text x="332" y="307">for the next bell.</text>
+            </g>
+            <text x="418" y="351" font-size="11" text-anchor="middle">43</text>
+          </g>
+        </g>
+      </svg>
+    </section>
+    <section id="features" class="features wrap" aria-labelledby="tools">
+      <h2 id="tools">Inside Folio</h2>
+      <div class="columns">
+        <div>
+          <svg viewBox="0 0 32 32" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 3h18v26l-9-6-9 6zM12 10h8m-8 5h8"/>
+          </svg>
+          <h3>Keep your place</h3>
+          <p>Folio saves a text anchor on your Mac. Change the font size or reopen the book in Pages or Continuous scroll to return to the same passage. Two editions with the same title keep separate positions.</p>
+        </div>
+        <div>
+          <svg viewBox="0 0 32 32" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h6v22H3zm7-3h6v25h-6zm8 5 5-2 6 20-5 2zM3 22h6m1-12h6"/>
+          </svg>
+          <h3>Browse your shelves</h3>
+          <p>Search by title, author or series. If the library folder becomes unavailable, you can still browse its last saved catalog. Reconnect the folder to open a book. An accessible empty folder shows an empty library.</p>
+        </div>
+        <div>
+          <svg viewBox="0 0 32 32" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 19 16-16 6 6-16 16-9 3zM18 7l6 6M6 19l6 6m5 3h12"/>
+          </svg>
+          <h3>Edit the EPUB</h3>
+          <p>Replace a cover, correct metadata or edit XHTML and CSS. Save changes inside the EPUB. If Folio renames the file when you save, your reading position follows it. No extra files appear beside the book.</p>
+        </div>
+      </div>
+    </section>
+    <section id="install" class="install" aria-labelledby="setup">
+      <div class="setup wrap">
+        <div>
+          <p class="eyebrow">Folio 0.4.2 &nbsp; / &nbsp; arm64</p>
+          <h2 id="setup">Install on your Mac</h2>
+          <p>You’ll need a Mac with Apple silicon running macOS 14 or later. Folio supports EPUB 2 and EPUB 3. Books protected by DRM cannot be edited.</p>
+          <p class="small">The app has an ad hoc signature. It has no Developer ID signature or Apple notarization. macOS may ask you to confirm the first launch.</p>
+        </div>
+        <ol>
+          <li><strong>Get the ZIP.</strong> Download <a href="https://github.com/zel0th/Folio/releases/tag/v0.4.2">Folio 0.4.2 from GitHub</a>. The release includes a <a href="https://github.com/zel0th/Folio/releases/download/v0.4.2/SHA256SUMS.txt">SHA-256 checksum</a>. Sign in with an account that has access to the repository.</li>
+          <li><strong>Open the archive.</strong> In Finder, double-click the ZIP and drag <code>Folio.app</code> into Applications. The <code>Source</code> folder contains the code for this build.</li>
+          <li><strong>Choose your library.</strong> Open Folio and select the folder containing your EPUBs. Folio reads books directly in that folder. To import another book, press <kbd>⌘O</kbd>, then select <strong>Read</strong> or <strong>Edit</strong>.</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>Folio for macOS &nbsp;·&nbsp; MIT license</span>
+    <div><a href="https://github.com/zel0th/Folio/tree/v0.4.2">Source code</a><a href="https://github.com/zel0th/Folio/releases">All releases</a></div>
+  </footer>
+</body>
+</html>
