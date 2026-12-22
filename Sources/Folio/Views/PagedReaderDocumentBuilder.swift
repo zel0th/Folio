@@ -111,6 +111,7 @@ enum PagedReaderDocumentBuilder {
       source.remove();
       const anchors = window.__folioTextAnchor(content);
       const send = body => window.webkit.messageHandlers.folioPages.postMessage(body);
+      anchors.bind(selection => send({type:"selection",selection}));
       let page = 0, count = 1, stride = 1, gutter = 40, ready = false, rtl = false, resizeTimer = 0;
       let spreads = false, visiblePages = 1, canvasLeft = 0, canvasWidth = 1, top = 32, contentHeight = 500;
       let readingAnchor = null, request = 0;
@@ -133,6 +134,7 @@ enum PagedReaderDocumentBuilder {
           window.__folioPagedCurl?.({content,direction,rtl,rect:{left,top:0,width:stride,height:innerHeight},
             clipRect:{left:left + gutter,top,width:stride - 2 * gutter,height:contentHeight}});
         } else window.__folioPagedCancelCurl?.();
+        if (next !== page && animated) document.getSelection()?.removeAllRanges();
         page = next;
         content.style.transition = 'none';
         content.style.transform = `translateX(${(rtl ? 1 : -1) * page * stride}px)`;

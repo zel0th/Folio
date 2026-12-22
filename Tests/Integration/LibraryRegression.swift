@@ -26,6 +26,33 @@ struct LibraryRegression {
         let store = LibraryStore()
         while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
         try require(store.books.count == 1, "Library scans flat directory")
+        let firstBook = store.books[0].id
+        // Selection requests originate in the SwiftUI sidebar's native
+        // table delegate. They must never publish synchronously, and a newer
+        // user or programmatic selection must win over an older queued callback.
+        store.requestSidebarSelection(.book(firstBook))
+        try require(store.filter == .all, "Native sidebar request must not publish on the delegate stack")
+        store.requestSidebarSelection(.all)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        try require(store.filter == .all, "Newer unchanged selection cancels older queued request")
+        store.selection = nil
+        store.requestSidebarSelection(.book(firstBook))
+        try require(store.selection == nil && store.filter == .all, "Book selection stays deferred")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        try require(store.filter == .book(firstBook) && store.selection == firstBook,
+                    "Deferred selection changes filter and selects the requested book")
+        store.requestSidebarSelection(.author("A stale selection"))
+        store.filter = .all
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        try require(store.filter == .all && store.selection == firstBook,
+                    "Programmatic selection supersedes the previous delegate event")
+        print("PASS deferred native sidebar selection and stale-event cancellation")
         let lastKnown = store.books
         let lastSelection = store.selection
         let offlineFolder = temp.appendingPathComponent("Disconnected")
@@ -168,5 +195,6 @@ struct LibraryRegression {
         store.editor = nil
         print("PASS library scan, editor, repeated preview, binary resource, optimization, metadata merge, save+rename, backup, collision and concurrent-change integration")
         try await ReadingPositionRegression.run(fixtures: fixtures, root: temp)
+        try await LibraryMaintenanceRegression.run(fixtures: fixtures, root: temp)
     }
 }

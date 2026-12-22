@@ -299,7 +299,11 @@ public final class EPUBDocument {
         }
     }
 
-    public func updateMetadata(_ value: BookMetadata) throws {
+    public func updateMetadata(_ value: BookMetadata, fields: Set<BookMetadataField>? = nil) throws {
+        func includes(_ field: BookMetadataField) -> Bool { fields?.contains(field) ?? true }
+        if fields != nil && archive.entries["META-INF/signatures.xml"] != nil {
+            throw EPUBError.invalid("EPUB содержит цифровую подпись. Пакетное изменение метаданных сделает её недействительной.")
+        }
         guard !value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw EPUBError.invalid("Укажите название книги.") }
         guard value.publicationYear.isEmpty || value.publicationYear.range(of: "^[0-9]{4}$", options: .regularExpression) != nil else { throw EPUBError.invalid("Укажите год четырьмя цифрами или оставьте поле пустым.") }
         guard value.seriesIndex.isEmpty || value.seriesIndex.range(of: "^[0-9]+(?:\\.[0-9]+)?$", options: .regularExpression) != nil else { throw EPUBError.invalid("Номер в цикле должен быть числом, например 1 или 1.5.") }
@@ -308,59 +312,63 @@ public final class EPUBDocument {
         do {
             guard let node = metadataElement, let root = package.rootElement() else { throw EPUBError.invalid("Отсутствуют метаданные EPUB.") }
             if root.resolveNamespace(forName: "dc:title") == nil { root.addNamespace(XMLNode.namespace(withName: "dc", stringValue: dcURI) as! XMLNode) }
-            setPrimaryDC("title", value: value.title, in: node)
-            setPrimaryDC("language", value: value.language.isEmpty ? "und" : value.language, in: node)
-            setDC("publisher", values: value.publisher.isEmpty ? [] : [value.publisher], in: node)
-            setDC("description", values: value.description.isEmpty ? [] : [value.description], in: node)
-            setDC("subject", values: value.subjects.filter { !$0.isEmpty }, in: node)
+            if includes(.title) { setPrimaryDC("title", value: value.title, in: node) }
+            if includes(.language) { setPrimaryDC("language", value: value.language.isEmpty ? "und" : value.language, in: node) }
+            if includes(.publisher) { setDC("publisher", values: value.publisher.isEmpty ? [] : [value.publisher], in: node) }
+            if includes(.description) { setDC("description", values: value.description.isEmpty ? [] : [value.description], in: node) }
+            if includes(.subjects) { setDC("subject", values: value.subjects.filter { !$0.isEmpty }, in: node) }
 
             // A change to another field must not truncate a full publication date to its year.
             let existingDate = dcElements("date", in: node).first?.stringValue ?? ""
-            if Self.firstYear(existingDate) != value.publicationYear {
+            if includes(.publicationYear) && Self.firstYear(existingDate) != value.publicationYear {
                 setDC("date", values: value.publicationYear.isEmpty ? [] : [value.publicationYear], in: node)
             }
-            let authors = authorElements(in: node)
-            let newAuthors = value.authors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            for (index, author) in newAuthors.enumerated() {
-                if index < authors.count {
-                    let entry = authors[index]
-                    if entry.stringValue != author {
-                        entry.stringValue = author
-                        if let attr = entry.attributes?.first(where: { $0.localName == "file-as" }) { entry.removeAttribute(forName: attr.name!) }
-                        if let id = entry.attribute(forName: "id")?.stringValue {
-                            for refinement in children("meta", in: node) where refinement.attribute(forName: "refines")?.stringValue == "#" + id && refinement.attribute(forName: "property")?.stringValue == "file-as" { refinement.detach() }
+            if includes(.authors) {
+                let authors = authorElements(in: node)
+                let newAuthors = value.authors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                for (index, author) in newAuthors.enumerated() {
+                    if index < authors.count {
+                        let entry = authors[index]
+                        if entry.stringValue != author {
+                            entry.stringValue = author
+                            if let attr = entry.attributes?.first(where: { $0.localName == "file-as" }) { entry.removeAttribute(forName: attr.name!) }
+                            if let id = entry.attribute(forName: "id")?.stringValue {
+                                for refinement in children("meta", in: node) where refinement.attribute(forName: "refines")?.stringValue == "#" + id && refinement.attribute(forName: "property")?.stringValue == "file-as" { refinement.detach() }
+                            }
                         }
+                    } else {
+                        let entry = XMLElement(name: "dc:creator", uri: dcURI); entry.stringValue = author; node.addChild(entry)
                     }
-                } else {
-                    let entry = XMLElement(name: "dc:creator", uri: dcURI); entry.stringValue = author; node.addChild(entry)
                 }
-            }
-            for entry in authors.dropFirst(newAuthors.count) { removeElementAndRefinements(entry, from: node) }
+                for entry in authors.dropFirst(newAuthors.count) { removeElementAndRefinements(entry, from: node) }
 
-            let primaryID = root.attribute(forName: "unique-identifier")?.stringValue
-            let identifiers = dcElements("identifier", in: node)
-            let primary = identifiers.first(where: { $0.attribute(forName: "id")?.stringValue == primaryID }) ?? identifiers.first
-            if let primary {
-                let identifier = editableIdentifier(in: node) ?? primary
-                // Retain required EPUB identity if the editor leaves ISBN blank.
-                if !value.identifier.isEmpty && value.identifier != identifier.stringValue {
-                    if identifier === primary && archive.entries["META-INF/encryption.xml"] != nil {
-                        // Font obfuscation derives its key from the package identifier. Keep that
-                        // identity intact and store the edited bibliographic ID as another dc field.
-                        let secondary = XMLElement(name: "dc:identifier", uri: dcURI)
-                        setAttribute(secondary, "id", uniqueID("folio-bibliographic-identifier"))
-                        secondary.stringValue = value.identifier; node.addChild(secondary)
-                    } else { identifier.stringValue = value.identifier }
-                }
-                if primary.attribute(forName: "id") == nil { setAttribute(primary, "id", uniqueID("folio-identifier")) }
-                setAttribute(root, "unique-identifier", primary.attribute(forName: "id")!.stringValue!)
-            } else {
-                let id = uniqueID("folio-identifier")
-                let entry = XMLElement(name: "dc:identifier", uri: dcURI)
-                entry.stringValue = value.identifier.isEmpty ? "urn:uuid:" + UUID().uuidString : value.identifier
-                setAttribute(entry, "id", id); node.addChild(entry); setAttribute(root, "unique-identifier", id)
             }
-            updateSeries(value, in: node)
+            if includes(.identifier) {
+                let primaryID = root.attribute(forName: "unique-identifier")?.stringValue
+                let identifiers = dcElements("identifier", in: node)
+                let primary = identifiers.first(where: { $0.attribute(forName: "id")?.stringValue == primaryID }) ?? identifiers.first
+                if let primary {
+                    let identifier = editableIdentifier(in: node) ?? primary
+                    // Retain required EPUB identity if the editor leaves ISBN blank.
+                    if !value.identifier.isEmpty && value.identifier != identifier.stringValue {
+                        if identifier === primary && archive.entries["META-INF/encryption.xml"] != nil {
+                            // Font obfuscation derives its key from the package identifier. Keep that
+                            // identity intact and store the edited bibliographic ID as another dc field.
+                            let secondary = XMLElement(name: "dc:identifier", uri: dcURI)
+                            setAttribute(secondary, "id", uniqueID("folio-bibliographic-identifier"))
+                            secondary.stringValue = value.identifier; node.addChild(secondary)
+                        } else { identifier.stringValue = value.identifier }
+                    }
+                    if primary.attribute(forName: "id") == nil { setAttribute(primary, "id", uniqueID("folio-identifier")) }
+                    setAttribute(root, "unique-identifier", primary.attribute(forName: "id")!.stringValue!)
+                } else {
+                    let id = uniqueID("folio-identifier")
+                    let entry = XMLElement(name: "dc:identifier", uri: dcURI)
+                    entry.stringValue = value.identifier.isEmpty ? "urn:uuid:" + UUID().uuidString : value.identifier
+                    setAttribute(entry, "id", id); node.addChild(entry); setAttribute(root, "unique-identifier", id)
+                }
+            }
+            if includes(.series) { updateSeries(value, in: node) }
             refreshModified(in: node)
             try syncPackage()
         } catch { package = old; throw error }

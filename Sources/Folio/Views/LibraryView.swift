@@ -14,6 +14,12 @@ struct LibraryView: View {
     @FolioState private var sidebarVisible = true
     @FolioState private var collapsedListGroups: Set<String> = []
     @FolioState private var expandedSidebarGroups: Set<String> = []
+    @State private var recentBooks: [BookItem] = []
+    private enum MaintenanceSheet: String, Identifiable {
+        case batch, duplicates
+        var id: String { rawValue }
+    }
+    @State private var maintenance: MaintenanceSheet?
 
     private var sidebarAuthors: [LibraryAuthorNode] { grouping.sidebarAuthors }
     private var listAuthors: [LibraryAuthorNode] { grouping.filteredAuthors }
@@ -38,14 +44,29 @@ struct LibraryView: View {
                     Image(systemName: "rectangle.grid.1x2").tag(2).help(L("Дерево с обложками"))
                 }.pickerStyle(.segmented).frame(width: 114)
                     .accessibilityIdentifier("library-view-mode")
+                Menu {
+                    Button(L("Пакетное изменение метаданных")) { maintenance = .batch }
+                        .disabled(store.filteredBooks.isEmpty)
+                    Button(L("Поиск дубликатов")) { maintenance = .duplicates }
+                        .disabled(store.books.isEmpty)
+                } label: { Label(L("Обслуживание библиотеки"), systemImage: "ellipsis.circle") }
+                    .disabled(store.isBusy || store.libraryURL == nil)
                 Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }
                     .help(L("Показать сведения о книге"))
+            }
+        }
+        .sheet(item: $maintenance) { action in
+            switch action {
+            case .batch: BatchMetadataView(store: store, books: store.filteredBooks, onClose: { maintenance = nil })
+            case .duplicates: DuplicateBooksView(books: store.books, reveal: store.reveal, onClose: { maintenance = nil })
             }
         }
         .navigationTitle(L("Библиотека"))
         .tint(.orange)
         .frame(minWidth: 980, minHeight: 650)
-        .onAppear { grouping.observe(store) }
+        .onAppear { grouping.observe(store); updateRecent() }
+        .onChange(of: store.books) { _, _ in updateRecent() }
+        .onReceive(NotificationCenter.default.publisher(for: ReadingPositionFile.didChangeRecent)) { _ in updateRecent() }
         .onDisappear { grouping.stopObserving() }
         .onChange(of: store.filter) { _, _ in
             if !store.filteredBooks.contains(where: { $0.id == store.selection }) { store.selection = store.filteredBooks.first?.id }
@@ -78,12 +99,18 @@ struct LibraryView: View {
     }
 
     private var sidebarList: some View {
-        List(selection: Binding<LibraryFilter?>(get: { store.filter }, set: { if let value = $0 {
-            store.filter = value
-            if case .book(let url) = value { store.selection = url }
-        } })) {
+        List(selection: Binding<LibraryFilter?>(get: { store.filter }, set: store.requestSidebarSelection)) {
             Section(L("Библиотека")) {
                 Label(L("Все книги"), systemImage: "books.vertical").badge(store.books.count).tag(LibraryFilter.all)
+            }
+            if !recentBooks.isEmpty {
+                Section(L("Продолжить чтение")) {
+                    ForEach(recentBooks) { book in
+                        Button { openBook(book, mode: "reader") } label: {
+                            Label(bookTitle(book), systemImage: "book.pages").lineLimit(1).help(book.metadata.title)
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
             if !sidebarAuthors.isEmpty {
                 Section(L("Авторы")) {
@@ -108,6 +135,8 @@ struct LibraryView: View {
         }
         .listStyle(.sidebar)
     }
+
+    private func updateRecent() { recentBooks = ReadingPositionFile.recentBooks(in: store.books) }
 
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -302,32 +331,46 @@ struct LibraryView: View {
         return true
     }
 
+    // A native-backed SwiftUI List with a synchronous selection binding and
+    // nested disclosure rows could reenter NSTableView on macOS 26 when the
+    // tree mode was first created in multiple hosted windows. Use the same
+    // lazy SwiftUI scroll surface as cover mode; its rows own selection and
+    // navigation explicitly instead of selecting a native table during layout.
     private var treeList: some View {
         ScrollViewReader { proxy in
-          List(selection: $store.selection) {
-            ForEach(listAuthors) { author in
-                DisclosureGroup(isExpanded: listExpansion("author:" + author.id)) {
-                    ForEach(author.cycles) { cycle in
-                        DisclosureGroup(isExpanded: listExpansion("cycle:" + author.id + "\u{1F}" + cycle.id)) {
-                            ForEach(cycle.books) { book in listBook(book) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(listAuthors) { author in
+                        DisclosureGroup(isExpanded: listExpansion("author:" + author.id)) {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(author.cycles) { cycle in
+                                    DisclosureGroup(isExpanded: listExpansion("cycle:" + author.id + "\u{1F}" + cycle.id)) {
+                                        LazyVStack(alignment: .leading, spacing: 2) {
+                                            ForEach(cycle.books) { book in listBook(book) }
+                                        }
+                                    } label: {
+                                        HStack {
+                                            Label(cycle.name, systemImage: "square.stack").font(.headline)
+                                            Spacer()
+                                            Text("\(cycle.books.count)").foregroundStyle(.secondary).monospacedDigit()
+                                        }.padding(.vertical, 7)
+                                    }
+                                }
+                                ForEach(author.standalone) { book in listBook(book) }
+                            }
                         } label: {
                             HStack {
-                                Label(cycle.name, systemImage: "square.stack").font(.headline)
+                                Label(authorName(author.author), systemImage: "person").font(.headline)
                                 Spacer()
-                                Text("\(cycle.books.count)").foregroundStyle(.secondary).monospacedDigit()
-                            }.padding(.vertical, 7)
+                                Text("\(author.books.count)").foregroundStyle(.secondary).monospacedDigit()
+                            }.padding(.vertical, 9)
                         }
                     }
-                    ForEach(author.standalone) { book in listBook(book) }
-                } label: {
-                    HStack {
-                        Label(authorName(author.author), systemImage: "person").font(.headline)
-                        Spacer()
-                        Text("\(author.books.count)").foregroundStyle(.secondary).monospacedDigit()
-                    }.padding(.vertical, 9)
-                }
+                }.padding(.horizontal, 16).padding(.vertical, 12)
             }
-          }.listStyle(.inset)
+            .focusable(interactions: .edit)
+            .focused($collectionFocused)
+            .focusEffectDisabled()
             .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                 guard press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
                 return moveSelection(press.key, columns: 1, grouped: true) ? .handled : .ignored
@@ -337,27 +380,53 @@ struct LibraryView: View {
                 openBook(book, mode: "reader")
                 return .handled
             }
-            .onChange(of: store.selection) { _, selection in
-                if let selection { proxy.scrollTo(selection, anchor: .center) }
-            }
+            // The grouped rows are only present when their authors/cycles are
+            // expanded. Do not scroll to a hidden or superseded selection.
+            .onReceive(grouping.$filteredAuthors) { _ in scheduleTreeScroll(proxy) }
+            .onChange(of: store.selection) { _, _ in scheduleTreeScroll(proxy) }
+            .accessibilityIdentifier("library-book-tree")
+        }
+    }
+
+    private func scheduleTreeScroll(_ proxy: ScrollViewProxy) {
+        guard let target = store.selection else { return }
+        DispatchQueue.main.async {
+            guard viewStyle == 1, store.selection == target,
+                  visibleBookGroups(grouped: true).contains(where: { $0.contains(target) }) else { return }
+            proxy.scrollTo(target, anchor: .center)
         }
     }
 
     private func listBook(_ book: BookItem) -> some View {
-        HStack(spacing: 14) {
-            CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "", compact: true).frame(width: 35, height: 49)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(bookTitle(book)).font(.body.weight(.medium)).lineLimit(2)
-                if book.metadata.authors.count > 1 {
-                    Text(book.metadata.authors.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let selected = store.selection == book.id
+        return Button {
+            if store.selection != book.id { store.selection = book.id }
+            collectionFocused = true
+        } label: {
+            HStack(spacing: 14) {
+                CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "", compact: true).frame(width: 35, height: 49)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(bookTitle(book)).font(.body.weight(.medium)).lineLimit(2)
+                    if book.metadata.authors.count > 1 {
+                        Text(book.metadata.authors.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 12)
+                Text(book.metadata.publicationYear).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
             }
-            Spacer(minLength: 12)
-            Text(book.metadata.publicationYear).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
+            .padding(.vertical, 5).padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? Color.orange.opacity(0.12) : Color.clear, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.orange.opacity(0.55) : .clear, lineWidth: 1.5) }
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 5).contentShape(Rectangle()).tag(book.id).id(book.id)
-        .onTapGesture(count: 2) { openBook(book, mode: "reader") }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { openBook(book, mode: "reader") })
         .contextMenu { bookMenu(book) }
+        .id(book.id)
+        .accessibilityLabel("\(book.metadata.title), \(book.metadata.authors.joined(separator: ", ")), \(book.metadata.publicationYear)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private func openBook(_ book: BookItem, mode: String) {

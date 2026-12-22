@@ -113,7 +113,56 @@ enum ReaderTextAnchorScript {
           }
           return first || partial;
         };
-        return {encode,resolve,capture};
+        // Range endpoints may be in different text nodes. Work in the same
+        // stable, UTF-16-based index used for reader positions.
+        const choose = () => {
+          const selection = doc.getSelection();
+          if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
+          const range = selection.getRangeAt(0), data = textIndex();
+          const start = data.starts.get(range.startContainer), end = data.starts.get(range.endContainer);
+          if (start === undefined || end === undefined) return null;
+          const first = character(data,start + range.startOffset);
+          const anchor = encode(first);
+          if (!anchor) return null;
+          const stop = end + range.endOffset, count = stop - anchor.offset;
+          if (count <= 0 || count > 2048 || lowSurrogate(data.text,stop)) return null;
+          const quote = data.text.slice(anchor.offset, stop);
+          return quote.trim() ? {anchor,quote} : null;
+        };
+        const rangeFor = item => {
+          if (!item || typeof item.quote !== 'string' || !item.quote.length || item.quote.length > 2048) return null;
+          const first = resolve(item.anchor), data = textIndex();
+          if (!first) return null;
+          const offset = data.starts.get(first.startContainer) + first.startOffset;
+          const stop = offset + item.quote.length;
+          if (data.text.slice(offset,stop) !== item.quote || lowSurrogate(data.text,stop)) return null;
+          const last = data.nodes.find(node => {
+            const start = data.starts.get(node);
+            return start < stop && start + node.length >= stop;
+          });
+          if (!last) return null;
+          const range = doc.createRange();
+          range.setStart(first.startContainer,first.startOffset);
+          range.setEnd(last,stop - data.starts.get(last));
+          return range;
+        };
+        const render = items => {
+          // Keep marks in the WebKit highlight registry instead of changing
+          // XHTML, text nodes or the existing reading-position offsets.
+          if (!window.CSS?.highlights || typeof Highlight !== 'function') return false;
+          if (!Array.isArray(items)) return false;
+          const ranges = items.slice(0,2000).map(rangeFor).filter(Boolean);
+          window.CSS.highlights.set('folio-reading-highlight',new Highlight(...ranges));
+          return true;
+        };
+        const bind = report => {
+          const style = doc.createElement('style');
+          style.textContent = '::highlight(folio-reading-highlight){background-color:rgba(255,190,50,.57);color:inherit}';
+          doc.head?.append(style);
+          window.__folioRenderAnnotations = render;
+          doc.addEventListener('selectionchange',() => report(choose()));
+        };
+        return {encode,resolve,capture,choose,rangeFor,bind};
       };
     })();
     """#

@@ -105,8 +105,8 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
     Sources/Folio/ReaderTextAnchor.swift Sources/Folio/ReadingPositionFile.swift \
-    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/Views/LibraryTree.swift \
-    Tests/Integration/LibraryRegression.swift Tests/Integration/ReadingPositionRegression.swift \
+    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/LibraryMaintenance.swift Sources/Folio/Views/LibraryTree.swift \
+    Tests/Integration/LibraryRegression.swift Tests/Integration/ReadingPositionRegression.swift Tests/Integration/LibraryMaintenanceRegression.swift \
     -o "$TEST_ROOT/library-tests"
 python3 Scripts/make-fixtures.py
 "$TEST_ROOT/library-tests" "$PROJECT_ROOT/build/Fixtures"
@@ -158,6 +158,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import threading
 import uuid
 
 source, fixtures, root = map(Path, sys.argv[1:])
@@ -189,12 +190,44 @@ print("START layout regression: launching disposable application bundle", flush=
 environment = os.environ.copy()
 environment["FOLIO_LAYOUT_FIXTURES"] = str(fixtures)
 try:
-    subprocess.run([
+    # Preserve every stdout/stderr line. AppKit 26 previously warned three
+    # times when the multi-window layout test entered tree mode, while still
+    # exiting zero. Refuse that exact warning (future assert), not unrelated
+    # OS diagnostics, and keep streaming output for normal CI observability.
+    warning = "Application performed a reentrant operation in its NSTableView delegate."
+    warnings = []
+    command = [
         str(executable),
         "-ApplePersistenceIgnoreState", "YES",
         "-NSQuitAlwaysKeepsWindows", "NO",
         "-NSShouldRestoreWindows", "NO",
-    ], env=environment, check=True, timeout=120)
+    ]
+    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1) as process:
+        def stream_output():
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                if warning in line:
+                    warnings.append(line.rstrip())
+        reader = threading.Thread(target=stream_output, daemon=True)
+        reader.start()
+        try:
+            status = process.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise
+        finally:
+            reader.join(timeout=5)
+        if reader.is_alive():
+            raise RuntimeError("Layout log reader did not finish")
+        if status != 0:
+            raise subprocess.CalledProcessError(status, command)
+    if warnings:
+        print(f"FAIL layout regression: {len(warnings)} AppKit NSTableView reentrancy warnings", file=sys.stderr, flush=True)
+        sys.exit(1)
+    print("PASS layout regression: no AppKit NSTableView reentrancy warning", flush=True)
 except subprocess.TimeoutExpired:
     print("FAIL layout regression: external 120-second process timeout", file=sys.stderr, flush=True)
     sys.exit(2)

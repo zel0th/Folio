@@ -19,6 +19,12 @@ public struct BookMetadata: Codable, Equatable, Sendable {
     }
 }
 
+/// Explicit field selection for batch editing. The normal book editor keeps
+/// the full update behavior, while a batch only rewrites opted-in XML fields.
+public enum BookMetadataField: Sendable, Hashable {
+    case title, authors, series, publicationYear, language, publisher, identifier, description, subjects
+}
+
 public struct EPUBResource: Identifiable, Hashable, Sendable {
     public let id: String
     public let mediaType: String

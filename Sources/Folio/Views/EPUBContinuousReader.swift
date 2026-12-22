@@ -12,6 +12,8 @@ struct EPUBContinuousReader: NSViewRepresentable {
     let allowedDocuments: [URL]
     var initialAnchor: ReaderTextAnchor? = nil
     var onAnchor: ((URL, ReaderTextAnchor) -> Void)? = nil
+    var annotations: [ReaderAnnotation] = []
+    var onSelection: ((ReaderSelection?) -> Void)? = nil
     let onNavigate: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -43,6 +45,8 @@ struct EPUBContinuousReader: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onNavigate = onNavigate
         coordinator.onAnchor = onAnchor
+        coordinator.onSelection = onSelection
+        coordinator.setAnnotations(annotations, root: rootURL)
         coordinator.allowedPaths = Set(allowedDocuments.map(ReaderDocumentBuilder.canonicalPath))
         let buildKey = "\(rootURL.path)|\(revision)|" + chapterURLs.map(\.path).joined(separator: "\n")
         if coordinator.buildKey != buildKey {
@@ -69,6 +73,9 @@ struct EPUBContinuousReader: NSViewRepresentable {
         var allowedPaths = Set<String>()
         var onNavigate: ((URL) -> Void)?
         var onAnchor: ((URL, ReaderTextAnchor) -> Void)?
+        var onSelection: ((ReaderSelection?) -> Void)?
+        private var annotations: [ReaderAnnotation] = []
+        private var annotationRoot: URL?
         private var output: ReaderDocumentBuilder.Output?
         private var frameInfos: [String: WKFrameInfo] = [:]
         private var shellReady = false
@@ -136,6 +143,7 @@ struct EPUBContinuousReader: NSViewRepresentable {
             output = nil
             onNavigate = nil
             onAnchor = nil
+            onSelection = nil
             frameInfos.removeAll()
             positionVersion += 1
         }
@@ -154,6 +162,28 @@ struct EPUBContinuousReader: NSViewRepresentable {
             currentStyle = style
             if shellReady { applyStyle(in: nil) }
             for frame in frameInfos.values { applyStyle(in: frame) }
+        }
+
+        func setAnnotations(_ values: [ReaderAnnotation], root: URL) {
+            guard annotations != values || annotationRoot != root else { return }
+            annotations = values
+            annotationRoot = root
+            if let output {
+                for chapter in output.chapters {
+                    if let frame = frameInfos[ReaderDocumentBuilder.canonicalPath(chapter.wrapperURL)] {
+                        renderAnnotations(source: chapter.sourceURL, frame: frame)
+                    }
+                }
+            }
+        }
+
+        private func renderAnnotations(source: URL, frame: WKFrameInfo) {
+            guard let root = annotationRoot else { return }
+            let path = ReaderDocumentBuilder.canonicalPath(source)
+            let ranges = annotations.filter { !$0.quote.isEmpty && ReaderDocumentBuilder.canonicalPath(root.appendingPathComponent($0.position.chapter)) == path }
+                .map(\.rangeArguments)
+            webView?.callAsyncJavaScript("window.__folioRenderAnnotations(items)", arguments: ["items": ranges],
+                in: frame, in: .defaultClient, completionHandler: nil)
         }
 
         private func applyStyle(in frame: WKFrameInfo?) {
@@ -250,11 +280,14 @@ struct EPUBContinuousReader: NSViewRepresentable {
             } else if type == "chapterReady" {
                 frameInfos[ReaderDocumentBuilder.canonicalPath(chapter.wrapperURL)] = message.frameInfo
                 applyStyle(in: message.frameInfo)
+                renderAnnotations(source: chapter.sourceURL, frame: message.frameInfo)
                 attemptTarget()
                 if pendingTarget == nil {
                     webView?.callAsyncJavaScript("window.__folioReadFrameReady(index)", arguments: ["index": chapter.index],
                         in: nil, in: .defaultClient, completionHandler: nil)
                 }
+            } else if type == "selection" {
+                onSelection?(ReaderSelection(source: chapter.sourceURL, message: body["selection"]))
             } else if type == "interaction" {
                 cancelTarget()
             }

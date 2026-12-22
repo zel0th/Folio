@@ -207,6 +207,7 @@ enum ReaderDocumentBuilder {
         send({type:'shellReady'});
       } else {
         const engine = window.__folioTextAnchor(document.body);
+        engine.bind(selection => send({type:"selection",selection}));
         let retained = null, inset = 0, previous = -1, previousY = null, scheduled = false;
         const anchorTop = () => retained?.startContainer.isConnected
           ? retained.getBoundingClientRect().top + window.scrollY : null;

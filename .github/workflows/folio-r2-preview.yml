@@ -1,0 +1,95 @@
+name: Folio 0.4.3 R2 native preview
+on:
+  push:
+    branches: [codex/folio-0.4.3-review]
+permissions:
+  contents: read
+concurrency:
+  group: folio-043-r2-native-preview
+  cancel-in-progress: false
+jobs:
+  macos-27-preview:
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/folio-0.4.3-review'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Confirm GitHub-hosted Apple Silicon runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Full regression tests including NSTableView warning gate
+        run: ./Scripts/test.sh
+      - name: Build and verify ARM64 application
+        run: ./Scripts/build-app.sh
+      - name: Launch native application with disposable books
+        run: python3 Scripts/smoke-app.py
+      - name: Verify package and checksum (no release)
+        run: |
+          set -euo pipefail
+          cd dist
+          test -f Folio-0.4.3-macOS-arm64.zip
+          unzip -t Folio-0.4.3-macOS-arm64.zip
+          shasum -a 256 Folio-0.4.3-macOS-arm64.zip > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Folio-0.4.3-R2-preview-macOS-27-arm64
+          path: |
+            dist/Folio-0.4.3-macOS-arm64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Save layout screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio-R2-layout-macOS-27
+          path: build/LayoutSnapshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+  macos-26-regression:
+    needs: macos-27-preview
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/folio-0.4.3-review'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Confirm GitHub-hosted Apple Silicon runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Full regression tests including NSTableView warning gate
+        run: ./Scripts/test.sh
+      - name: Build and verify ARM64 application
+        run: ./Scripts/build-app.sh
+      - name: Launch native application with disposable books
+        run: python3 Scripts/smoke-app.py
+      - name: Save layout screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio-R2-layout-macOS-26
+          path: build/LayoutSnapshots/*.png
+          if-no-files-found: warn
+          retention-days: 14

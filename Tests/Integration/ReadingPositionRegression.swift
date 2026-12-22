@@ -31,7 +31,9 @@ enum ReadingPositionRegression {
         try require(reader.metadata.title == peer.metadata.title && reader.originalFingerprint != peer.originalFingerprint,
                     "Fixture editions have identical titles and distinct bytes")
         let preview = reader.previewRootURL!.appendingPathComponent(chapter).resolvingSymlinksInPath()
+        reader.readerPath = chapter
         reader.recordReadingPosition(preview, a)
+        try require(reader.addAnnotation(kind: .bookmark), "Bookmark saved on original edition")
         peer.recordReadingPosition(peer.previewRootURL!.appendingPathComponent(chapter), b)
         reader.recordReadingPosition(peer.previewRootURL!.appendingPathComponent(chapter), b)
         ReadingPositionFile.flush()
@@ -52,7 +54,7 @@ enum ReadingPositionRegression {
         store.errorMessage = nil
         try require(store.saveEditor(), "Cover save and rename")
         while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
-        try require(try BookEditor(url: renamed).readerAnchor == a && EPUBDocument(url: renamed).coverData == newCover,
+        try require(try BookEditor(url: renamed).readerAnchor == a && BookEditor(url: renamed).positionFile.annotations.count == 1 && EPUBDocument(url: renamed).coverData == newCover,
                     "Cover-only save follows a successful rename")
         try original.write(to: first)
         try require(try BookEditor(url: first).readingPosition == nil, "No orphan record at the old path")
@@ -87,6 +89,8 @@ enum ReadingPositionRegression {
         while store.isBusy { try await Task.sleep(nanoseconds: 10_000_000) }
         try require(try BookEditor(url: final).readingPosition == ReaderPosition(chapter: changedChapter, anchor: c),
                     "Confirmed chapter rename updates the stored EPUB path")
+        try require(try BookEditor(url: final).positionFile.annotations.first?.position.chapter == changedChapter,
+                    "Confirmed chapter rename also updates annotation paths")
         try otherBytes.write(to: final)
         try require(try BookEditor(url: final).readingPosition == nil, "Unrelated replacement at same path does not inherit history")
         print("PASS reading positions across editions, cover and metadata renames, conflicts, replacement and in-place saves")

@@ -34,6 +34,7 @@ struct ResourceChange: Identifiable {
 @MainActor
 final class LibraryStore: ObservableObject {
     private static var instances: [WeakLibraryStore] = []
+    private static var batchWritingPaths = Set<String>()
     @Published var books: [BookItem] = [] {
         didSet {
             filteredSnapshot = nil
@@ -42,7 +43,13 @@ final class LibraryStore: ObservableObject {
     }
     @Published var selection: URL?
     @Published var query = "" { didSet { filteredSnapshot = nil } }
-    @Published var filter: LibraryFilter = .all { didSet { filteredSnapshot = nil } }
+    @Published var filter: LibraryFilter = .all {
+        didSet {
+            filteredSnapshot = nil
+            // Programmatic selection supersedes a queued native sidebar event.
+            sidebarSelectionGeneration &+= 1
+        }
+    }
     @Published var isBusy = false
     @Published var status = L("Выберите папку с книгами")
     @Published var errorMessage: String?
@@ -63,6 +70,7 @@ final class LibraryStore: ObservableObject {
     private var refreshGeneration = 0
     private var booksByURL: [URL: BookItem] = [:]
     private var filteredSnapshot: [BookItem]?
+    private var sidebarSelectionGeneration = 0
     private var excludedPaths: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "excludedBookPaths") ?? []) }
     var hasExcludedBooks: Bool {
         guard let folder = libraryURL else { return false }
@@ -77,6 +85,29 @@ final class LibraryStore: ObservableObject {
         let selectedPath = canonicalBookPath(selection)
         return books.first { $0.id.standardizedFileURL.path.precomposedStringWithCanonicalMapping == selectedPath }
     }
+    /// SwiftUI List uses an AppKit table/outline view on macOS. Its selection
+    /// binding may be written inside the table delegate callback. Never publish
+    /// a filter or selected book, and hence rebuild the split hosts, on that stack.
+    func requestSidebarSelection(_ value: LibraryFilter?) {
+        guard let value else { return }
+        sidebarSelectionGeneration &+= 1
+        let generation = sidebarSelectionGeneration
+        // Even an unchanged selection cancels an earlier pending request.
+        guard value != filter || needsBookSelection(value) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.sidebarSelectionGeneration == generation,
+                  self.filter != value || self.needsBookSelection(value) else { return }
+            if case .book(let url) = value, self.booksByURL[url] == nil { return }
+            if self.filter != value { self.filter = value }
+            if case .book(let url) = value, self.selection != url { self.selection = url }
+        }
+    }
+
+    private func needsBookSelection(_ value: LibraryFilter) -> Bool {
+        if case .book(let url) = value { return selection != url }
+        return false
+    }
+
     var filteredBooks: [BookItem] {
         if let filteredSnapshot { return filteredSnapshot }
         if filter == .all && query.isEmpty { filteredSnapshot = books; return books }
@@ -141,6 +172,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func openDocument(_ request: BookOpenRequest) {
+        guard !Self.batchWritingPaths.contains(canonicalBookPath(request.url)) else { errorMessage = L("Идёт пакетное изменение книги."); return }
         do {
             editor = try BookEditor(url: request.url)
             editor?.workspaceTab = request.mode
@@ -275,6 +307,7 @@ final class LibraryStore: ObservableObject {
 
     func openEditor(_ book: BookItem) {
         guard !isBusy else { return }
+        guard !Self.batchWritingPaths.contains(canonicalBookPath(book.id)) else { errorMessage = L("Идёт пакетное изменение книги."); return }
         if sameBookURL(editor?.originalURL, book.id) { return }
         guard discardOrSaveEditor() else { return }
         do {
@@ -288,6 +321,7 @@ final class LibraryStore: ObservableObject {
     @discardableResult
     func saveEditor() -> Bool {
         guard let editor else { return true }
+        guard !Self.batchWritingPaths.contains(canonicalBookPath(editor.originalURL)) else { errorMessage = L("Идёт пакетное изменение книги."); return false }
         do {
             try editor.commitSourceThrowing()
             guard !editor.metadata.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FolioError.message(L("Укажите название книги.")) }
@@ -371,7 +405,69 @@ final class LibraryStore: ObservableObject {
         return true
     }
 
+    /// Apply a confirmed immutable preview. Each file has an original backup;
+    /// a late move collision stops the batch rather than overwriting a book.
+    func applyBatch(_ plan: BatchMetadataPlan) async -> String {
+        let paths = Set(plan.items.flatMap { [canonicalBookPath($0.source), canonicalBookPath($0.target)] })
+        guard !isBusy, Self.batchWritingPaths.isEmpty,
+              let folder = libraryURL, !plan.items.isEmpty,
+              plan.items.allSatisfy({ sameBookURL($0.source.deletingLastPathComponent(), folder) && sameBookURL($0.target.deletingLastPathComponent(), folder) }),
+              !Self.instances.compactMap(\.value).contains(where: { other in
+                  other.editor.map { paths.contains(canonicalBookPath($0.originalURL)) } ?? false
+              }) else { return L("Закройте выбранные книги и завершите другие операции перед пакетным изменением.") }
+        Self.batchWritingPaths = paths
+        isBusy = true
+        defer {
+            Self.batchWritingPaths.removeAll()
+            isBusy = false
+            refresh()
+            notifyLibraryChanged()
+        }
+        var completed = 0
+        do {
+            // Preflight all entries before the first write.
+            try await Task.detached(priority: .utility) {
+                for item in plan.items { try LibraryMaintenance.verify(item) }
+            }.value
+            for item in plan.items {
+                let result = try await Task.detached(priority: .utility) { () -> (URL, String, String?) in
+                    try LibraryMaintenance.verify(item)
+                    let document = try EPUBDocument(url: item.source)
+                    try document.updateMetadata(item.after, fields: Set(plan.fields.map(\.coreField)))
+                    let backupRoot = ProcessInfo.processInfo.environment["FOLIO_DATA_DIRECTORY"].map {
+                        URL(fileURLWithPath: $0, isDirectory: true)
+                    } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    let backup = backupRoot.appendingPathComponent("Folio/Backups", isDirectory: true)
+                        .appendingPathComponent(item.fingerprint + ".epub")
+                    try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if !FileManager.default.fileExists(atPath: backup.path) { try FileManager.default.copyItem(at: item.source, to: backup) }
+                    guard try BookEditor.fingerprint(backup) == item.fingerprint else {
+                        throw FolioError.message(L("Не удалось проверить резервную копию книги."))
+                    }
+                    try LibraryMaintenance.verify(item)
+                    try document.save(to: item.source)
+                    let fingerprint = try BookEditor.fingerprint(item.source)
+                    if !sameBookURL(item.target, item.source) {
+                        do { try FileManager.default.moveItem(at: item.source, to: item.target) }
+                        catch { return (item.source, fingerprint, error.localizedDescription) }
+                    }
+                    return (item.target, fingerprint, nil)
+                }.value
+                ReadingPositionFile.open(item.source, fingerprint: item.fingerprint).move(to: result.0, fingerprint: result.1)
+                completed += 1
+                if let error = result.2 {
+                    return LFormat("Изменено книг: %d", completed) + "\n" +
+                        L("Последняя книга сохранена под прежним именем. Пакетная операция остановлена.") + "\n" + error
+                }
+            }
+            return LFormat("Изменено книг: %d", completed)
+        } catch {
+            return LFormat("Изменено книг: %d", completed) + "\n" + L(error.localizedDescription)
+        }
+    }
+
     func renameLibrary() {
+        guard Self.batchWritingPaths.isEmpty else { errorMessage = L("Идёт пакетное изменение книги."); return }
         guard !isBusy, discardOrSaveEditor() else { return }
         let changes = books.compactMap { book -> (URL, URL)? in
             let target = book.id.deletingLastPathComponent().appendingPathComponent(BookNaming.filename(for: book.metadata))
@@ -404,6 +500,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func requestRemoval(_ book: BookItem) {
+        guard !Self.batchWritingPaths.contains(canonicalBookPath(book.id)) else { errorMessage = L("Идёт пакетное изменение книги."); return }
         guard !isBusy else { return }
         if Self.instances.compactMap(\.value).contains(where: { sameBookURL($0.editor?.originalURL, book.id) && $0.editor?.isDirty == true }) {
             errorMessage = L("Сначала сохраните или отмените изменения этой книги в открытой вкладке.")
@@ -476,8 +573,8 @@ final class BookEditor: ObservableObject {
     @Published var readerFragment: String?
     @Published var readerFontSize = 19.0
     @Published var readerShowsChapters = true
-    fileprivate let positionFile: ReadingPositionFile
-    private(set) var readingPosition: ReaderPosition?
+    let positionFile: ReadingPositionFile
+    @Published private(set) var readingPosition: ReaderPosition?
     private var draftPosition: ReaderPosition?
     private var chapterRenames: [(old: String, new: String)] = []
     private var previewChapters: [String: String] = [:]
@@ -517,7 +614,7 @@ final class BookEditor: ObservableObject {
         guard source.isFileURL,
               let chapter = previewChapters[source.standardizedFileURL.path] ?? previewChapters[canonicalBookPath(source)] else { return }
         let position = ReaderPosition(chapter: chapter, anchor: anchor)
-        guard readingPosition != position else { return }
+        guard readingPosition != position else { positionFile.noteRecent(); return }
         readingPosition = position
         // An unsaved XHTML edit may introduce a passage or even a chapter
         // path that does not exist in the book on disk.
@@ -529,7 +626,69 @@ final class BookEditor: ObservableObject {
         }
     }
 
+    /// Use only validated preview URLs and the current committed edition.
+    /// Unsaved XHTML edits never create annotations in the on-disk edition.
+    @discardableResult
+    func addAnnotation(kind: ReaderAnnotationKind, selection: ReaderSelection? = nil, note: String = "") -> Bool {
+        guard !isDirty else { errorMessage = L("Сначала сохраните изменения книги."); return false }
+        let position: ReaderPosition
+        let quote: String
+        if let selection {
+            guard let chapter = previewChapters[selection.source.standardizedFileURL.path] ?? previewChapters[canonicalBookPath(selection.source)] else { return false }
+            position = ReaderPosition(chapter: chapter, anchor: selection.anchor)
+            quote = selection.quote
+        } else {
+            guard let current = readingPosition, current.chapter == readerPath else { return false }
+            position = current
+            quote = ""
+        }
+        let item = ReaderAnnotation(kind: kind, position: position, quote: quote,
+                                    note: note.trimmingCharacters(in: .whitespacesAndNewlines))
+        return saveAnnotations(positionFile.annotations + [item])
+    }
+
+    @discardableResult
+    func editAnnotation(_ id: UUID, note: String) -> Bool {
+        var values = positionFile.annotations
+        guard let index = values.firstIndex(where: { $0.id == id }), values[index].kind == .note else { return false }
+        values[index].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saveAnnotations(values)
+    }
+
+    func removeAnnotation(_ id: UUID) {
+        _ = saveAnnotations(positionFile.annotations.filter { $0.id != id })
+    }
+
+    private func saveAnnotations(_ values: [ReaderAnnotation]) -> Bool {
+        guard positionFile.updateAnnotations(values) else {
+            errorMessage = L("Не удалось сохранить пометки. Проверьте объём текста и доступ к данным Folio.")
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func jumpToAnnotation(_ annotation: ReaderAnnotation) -> Bool {
+        guard document.readingOrder.contains(where: { $0.id == annotation.position.chapter }) else {
+            errorMessage = L("Глава этой пометки отсутствует в книге.")
+            return false
+        }
+        readingPosition = annotation.position
+        readerPath = annotation.position.chapter
+        readerFragment = nil
+        return true
+    }
+
     private func commitReadingPosition() {
+        if !chapterRenames.isEmpty {
+            var annotations = positionFile.annotations
+            for index in annotations.indices {
+                for rename in chapterRenames where annotations[index].position.chapter == rename.old {
+                    annotations[index].position = ReaderPosition(chapter: rename.new, anchor: annotations[index].position.anchor)
+                }
+            }
+            _ = saveAnnotations(annotations)
+        }
         if let draftPosition {
             positionFile.record(draftPosition)
         } else if var saved = positionFile.latest {
@@ -542,7 +701,7 @@ final class BookEditor: ObservableObject {
 
     deinit { if let root = previewRootURL { try? FileManager.default.removeItem(at: root) } }
 
-    static func fingerprint(_ url: URL) throws -> String {
+    nonisolated static func fingerprint(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()

@@ -49,6 +49,8 @@ struct EPUBPagedReader: NSViewRepresentable {
     let pagination: ReaderPaginationController
     var initialAnchor: ReaderTextAnchor? = nil
     var onAnchor: ((URL, ReaderTextAnchor) -> Void)? = nil
+    var annotations: [ReaderAnnotation] = []
+    var onSelection: ((ReaderSelection?) -> Void)? = nil
     let onNavigate: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -77,7 +79,7 @@ struct EPUBPagedReader: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.configure(root: rootURL, chapters: chapterURLs, allowedDocuments: allowedDocuments,
             revision: revision, style: readerStyle, target: url, pagination: pagination, spreads: spreads,
-            initialAnchor: initialAnchor, onAnchor: onAnchor, onNavigate: onNavigate)
+            initialAnchor: initialAnchor, onAnchor: onAnchor, annotations: annotations, onSelection: onSelection, onNavigate: onNavigate)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -94,6 +96,8 @@ struct EPUBPagedReader: NSViewRepresentable {
         private weak var pagination: ReaderPaginationController?
         private var onNavigate: ((URL) -> Void)?
         private var onAnchor: ((URL, ReaderTextAnchor) -> Void)?
+        private var annotations: [ReaderAnnotation] = []
+        private var onSelection: ((ReaderSelection?) -> Void)?
         private var root: URL?
         private var chapters: [URL] = []
         private var allowedPaths = Set<String>()
@@ -116,6 +120,7 @@ struct EPUBPagedReader: NSViewRepresentable {
                        style: EPUBReaderStyle, target: URL, pagination: ReaderPaginationController,
                        spreads: Bool = false,
                        initialAnchor: ReaderTextAnchor? = nil, onAnchor: ((URL, ReaderTextAnchor) -> Void)? = nil,
+                       annotations: [ReaderAnnotation] = [], onSelection: ((ReaderSelection?) -> Void)? = nil,
                        onNavigate: @escaping (URL) -> Void) {
             let rebuild = self.root.map(ReaderDocumentBuilder.canonicalPath) != ReaderDocumentBuilder.canonicalPath(root) || self.revision != revision
             let styleChanged = self.style != style || self.spreads != spreads
@@ -128,6 +133,9 @@ struct EPUBPagedReader: NSViewRepresentable {
             self.pagination = pagination
             self.onNavigate = onNavigate
             self.onAnchor = onAnchor
+            self.onSelection = onSelection
+            let annotationsChanged = self.annotations != annotations
+            self.annotations = annotations
             pagination.owner = self
             pagination.turnPage = { [weak self] direction in self?.turn(direction) }
             if rebuild || self.target?.absoluteString != target.absoluteString {
@@ -138,8 +146,9 @@ struct EPUBPagedReader: NSViewRepresentable {
                 // reading session. Never prefer our old page over that location.
                 let anchor = initialAnchor ?? (onAnchor == nil ? pagination.anchor(for: target) : nil)
                 select(target, forceReload: rebuild, restoring: restore ? anchor : nil)
-            } else if styleChanged, ready {
-                applyStyle()
+            } else if ready {
+                if styleChanged { applyStyle() }
+                if annotationsChanged { renderAnnotations() }
             }
         }
 
@@ -205,6 +214,15 @@ struct EPUBPagedReader: NSViewRepresentable {
                 arguments: ["font": style.fontSize, "dark": style.dark, "spreads": spreads], in: nil, in: .defaultClient, completionHandler: nil)
         }
 
+        private func renderAnnotations() {
+            guard let output, let root else { return }
+            let path = ReaderDocumentBuilder.canonicalPath(output.sourceURL)
+            let ranges = annotations.filter { !$0.quote.isEmpty && ReaderDocumentBuilder.canonicalPath(root.appendingPathComponent($0.position.chapter)) == path }
+                .map(\.rangeArguments)
+            webView?.callAsyncJavaScript("window.__folioRenderAnnotations(items)", arguments: ["items": ranges],
+                in: nil, in: .defaultClient, completionHandler: nil)
+        }
+
         private func applyTarget() {
             guard let target else { return }
             let fragment = URLComponents(url: target, resolvingAgainstBaseURL: false)?.fragment ?? ""
@@ -261,6 +279,9 @@ struct EPUBPagedReader: NSViewRepresentable {
                 location.error = nil
                 applyStyle()
                 applyTarget()
+                renderAnnotations()
+            case "selection":
+                if ready { onSelection?(ReaderSelection(source: output.sourceURL, message: body["selection"])) }
             case "position":
                 // Initial layout and stale same-document fragment callbacks
                 // must not replace the saved text while restoration is pending.
@@ -342,6 +363,7 @@ struct EPUBPagedReader: NSViewRepresentable {
             }
             onNavigate = nil
             onAnchor = nil
+            onSelection = nil
             ready = false
         }
     }

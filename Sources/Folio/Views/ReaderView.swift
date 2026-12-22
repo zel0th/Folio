@@ -4,6 +4,24 @@ import FolioCore
 struct ReaderView: View {
     @ObservedObject private var preferences = AppPreferences.shared
     @ObservedObject var editor: BookEditor
+    @ObservedObject private var positionFile: ReadingPositionFile
+    @State private var selectedText: ReaderSelection?
+    @State private var annotationsVisible = false
+    @State private var jumpID = UUID()
+    @State private var noteDraft: NoteDraft?
+    @State private var deletion: ReaderAnnotation?
+
+    init(editor: BookEditor) {
+        self.editor = editor
+        self._positionFile = ObservedObject(wrappedValue: editor.positionFile)
+    }
+
+    private struct NoteDraft: Identifiable {
+        let id = UUID()
+        let existingID: UUID?
+        let selection: ReaderSelection?
+        var text: String
+    }
     @Environment(\.colorScheme) private var colorScheme
     @FolioState private var chapterTitles: [String: String] = [:]
     @StateObject private var pagination = ReaderPaginationController()
@@ -36,6 +54,20 @@ struct ReaderView: View {
                     Text(LFormat("Глава %d из %d", index + 1, chapters.count)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Menu {
+                    Button { addBookmark() } label: { Label(L("Добавить закладку"), systemImage: "bookmark") }
+                        .disabled(!annotationsEnabled || editor.readerAnchor == nil)
+                    Button { addHighlight() } label: { Label(L("Выделить текст"), systemImage: "highlighter") }
+                        .disabled(!annotationsEnabled || selectedText == nil)
+                    Button {
+                        noteDraft = NoteDraft(existingID: nil, selection: selectedText, text: "")
+                    } label: { Label(L("Добавить заметку"), systemImage: "note.text") }
+                        .disabled(!annotationsEnabled || (selectedText == nil && editor.readerAnchor == nil))
+                } label: { Image(systemName: "bookmark.fill").accessibilityLabel(L("Добавить пометку")) }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help(L("Добавить пометку"))
+                Button { annotationsVisible.toggle() } label: { Image(systemName: "list.bullet.rectangle") }
+                    .help(L("Пометки")).accessibilityLabel(L("Пометки"))
                 Picker(L("Режим чтения"), selection: $preferences.readerLayout) {
                     Text(L("Страницы")).tag("paged")
                     Text(L("По главам")).tag("chapters")
@@ -68,7 +100,10 @@ struct ReaderView: View {
                                         allowedDocuments: allDocuments.map { root.appendingPathComponent($0.id) },
                                         pagination: pagination,
                                         initialAnchor: editor.readerAnchor,
-                                        onAnchor: editor.recordReadingPosition, onNavigate: navigate)
+                                        onAnchor: editor.recordReadingPosition,
+                                        annotations: positionFile.annotations, onSelection: { selectedText = $0 },
+                                        onNavigate: navigate)
+                            .id(jumpID)
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                             .overlay {
                                 if let message = pagination.location.error {
@@ -84,8 +119,9 @@ struct ReaderView: View {
                                              readerStyle: EPUBReaderStyle(fontSize: editor.readerFontSize, dark: colorScheme == .dark),
                                              allowedDocuments: allDocuments.map { root.appendingPathComponent($0.id) },
                                              initialAnchor: editor.readerAnchor,
-                                             onAnchor: editor.recordReadingPosition,
-                                             onNavigate: navigate)
+                                             onAnchor: editor.recordReadingPosition, annotations: positionFile.annotations,
+                                             onSelection: { selectedText = $0 }, onNavigate: navigate)
+                            .id(jumpID)
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         EPUBPreview(url: url, rootURL: root, revision: editor.previewRevision,
@@ -98,6 +134,7 @@ struct ReaderView: View {
                     ContentUnavailableView(L("В книге нет глав"), systemImage: "book", description: Text(L("Проверьте порядок чтения EPUB.")))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                if annotationsVisible { annotationPanel.frame(minWidth: 200, idealWidth: 245, maxWidth: 350) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             if isPaged {
                 Divider()
@@ -119,11 +156,115 @@ struct ReaderView: View {
             editor.updatePreview()
             if editor.readerPath.isEmpty { editor.readerPath = chapters.first?.id ?? "" }
             updateTitles()
+            positionFile.noteRecent()
         }
+        .onChange(of: editor.readerPath) { _, _ in selectedText = nil }
+        .onChange(of: preferences.readerLayout) { _, _ in selectedText = nil }
         .onChange(of: editor.previewRevision) { _, _ in
             if !allDocuments.contains(where: { $0.id == editor.readerPath }) { editor.readerPath = chapters.first?.id ?? "" }
+            selectedText = nil
             updateTitles()
         }
+        .sheet(item: $noteDraft) { draft in noteSheet(draft) }
+        .confirmationDialog(L("Удалить пометку?"),
+            isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+            presenting: deletion) { annotation in
+            Button(L("Удалить"), role: .destructive) { editor.removeAnnotation(annotation.id); deletion = nil }
+            Button(L("Отмена"), role: .cancel) { deletion = nil }
+        }
+    }
+
+    private var annotationsEnabled: Bool {
+        !editor.isDirty && !positionFile.annotationStorageError && preferences.readerLayout != "chapters"
+    }
+
+    private func addBookmark() {
+        if editor.addAnnotation(kind: .bookmark) { annotationsVisible = true }
+    }
+    private func addHighlight() {
+        guard let selectedText else { return }
+        if editor.addAnnotation(kind: .highlight, selection: selectedText) { annotationsVisible = true }
+    }
+
+    private func annotationTitle(_ annotation: ReaderAnnotation) -> String {
+        switch annotation.kind {
+        case .bookmark: return L("Закладка")
+        case .highlight: return L("Выделение")
+        case .note: return L("Заметка")
+        }
+    }
+    private func annotationIcon(_ annotation: ReaderAnnotation) -> String {
+        switch annotation.kind {
+        case .bookmark: return "bookmark"
+        case .highlight: return "highlighter"
+        case .note: return "note.text"
+        }
+    }
+
+    private var annotationPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L("Пометки")).font(.headline).padding(.horizontal, 12)
+            if preferences.readerLayout == "chapters" {
+                Text(L("Для точных пометок выберите страницы или сплошное полотно."))
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
+            if positionFile.annotationStorageError {
+                Text(L("Не удалось сохранить пометки. Исходные записи сохранены для восстановления."))
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
+            if editor.isDirty {
+                Text(L("Сначала сохраните изменения книги."))
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
+            }
+            if positionFile.annotations.isEmpty {
+                ContentUnavailableView(L("Нет пометок"), systemImage: "bookmark", description: Text(L("Создайте закладку или выделите текст.")))
+            } else {
+                List(positionFile.annotations.sorted { $0.createdAt > $1.createdAt }) { annotation in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(annotationTitle(annotation), systemImage: annotationIcon(annotation)).font(.caption).foregroundStyle(.secondary)
+                        Text(chapterTitles[annotation.position.chapter] ?? annotation.position.chapter).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        if !annotation.quote.isEmpty { Text(annotation.quote).lineLimit(4) }
+                        if !annotation.note.isEmpty { Text(annotation.note).lineLimit(4) }
+                        HStack {
+                            Button(L("Перейти")) {
+                                guard editor.jumpToAnnotation(annotation) else { return }
+                                if preferences.readerLayout == "chapters" { preferences.readerLayout = "paged" }
+                                selectedText = nil
+                                jumpID = UUID()
+                            }
+                            if annotation.kind == .note {
+                                Button(L("Изменить")) { noteDraft = NoteDraft(existingID: annotation.id, selection: nil, text: annotation.note) }
+                            }
+                            Spacer()
+                            Button { deletion = annotation } label: { Image(systemName: "trash") }
+                                .accessibilityLabel(L("Удалить"))
+                        }.buttonStyle(.borderless).font(.caption)
+                    }.padding(.vertical, 4)
+                }.listStyle(.inset)
+            }
+        }.padding(.vertical, 12)
+    }
+
+    private func noteSheet(_ draft: NoteDraft) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L(draft.existingID == nil ? "Добавить заметку" : "Изменить заметку")).font(.title2.weight(.semibold))
+            if let quote = draft.selection?.quote { Text(quote).font(.callout).foregroundStyle(.secondary).lineLimit(5) }
+            TextEditor(text: Binding(get: { noteDraft?.text ?? "" }, set: { noteDraft?.text = $0 }))
+                .font(.body).frame(minHeight: 140).accessibilityLabel(L("Заметка"))
+            HStack {
+                Text("\(noteDraft?.text.utf16.count ?? 0) / 4096").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(L("Отмена")) { noteDraft = nil }.keyboardShortcut(.cancelAction)
+                Button(L("Сохранить")) {
+                    guard let current = noteDraft else { return }
+                    let success: Bool
+                    if let id = current.existingID { success = editor.editAnnotation(id, note: current.text) }
+                    else { success = editor.addAnnotation(kind: .note, selection: current.selection, note: current.text) }
+                    if success { noteDraft = nil; annotationsVisible = true }
+                }.keyboardShortcut(.defaultAction)
+                    .disabled((noteDraft?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) || (noteDraft?.text.utf16.count ?? 0) > 4096)
+            }
+        }.padding(22).frame(width: 450)
     }
 
     private var pageStatus: String {

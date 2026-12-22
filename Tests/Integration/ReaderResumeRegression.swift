@@ -79,7 +79,27 @@ private enum ReaderResumeRegression {
         case "write":
             let targetOffset = try await turn(web, times: 5)
             position = try await reader.afterMovement(beyond: max(500, targetOffset - 1))
-            _ = try await reader.verify(position, page: 6)
+            web = try await reader.verify(position, page: 6)
+            // Select a real DOM passage in the isolated reader world, then
+            // use the same typed bridge payload as the SwiftUI toolbar.
+            guard let raw = try await web.probe("""
+                const root = document.getElementById('folio-paged-content');
+                const paragraph = root.querySelector('[data-line="115"]');
+                const text = Array.from(paragraph?.childNodes || []).find(node => node.nodeType === Node.TEXT_NODE && node.length >= 20);
+                if (!text || text.nodeType !== Node.TEXT_NODE || text.length < 20) return null;
+                const range = document.createRange();
+                range.setStart(text,0); range.setEnd(text,18);
+                const selection = document.getSelection();
+                selection.removeAllRanges(); selection.addRange(range);
+                return window.__folioTextAnchor(root).choose();
+                """),
+                let preview = editor.previewRootURL,
+                let selection = ReaderSelection(source: preview.appendingPathComponent(position.chapter), message: raw),
+                editor.addAnnotation(kind: .highlight, selection: selection),
+                editor.addAnnotation(kind: .note, selection: selection, note: "Persistent note"),
+                editor.addAnnotation(kind: .bookmark)
+            else { throw Failure("Could not record a real reader selection and local notes") }
+            try await verifyAnnotationRendering(web, frame: nil)
             editor.readerFontSize = 26
             _ = try await reader.verify(position)
             prefs.readerLayout = "continuous"
@@ -89,6 +109,7 @@ private enum ReaderResumeRegression {
                       return document.querySelector('[data-line="115"]').getBoundingClientRect().top + scrollY;
                       """, frame: frame) as? Double
             else { throw Failure("Cannot find the continuous chapter") }
+            try await verifyAnnotationRendering(web, frame: frame)
             _ = try await web.probe("""
                 window.dispatchEvent(new WheelEvent('wheel',{deltaY:90}));
                 window.scrollTo(0, target - 5);
@@ -96,6 +117,11 @@ private enum ReaderResumeRegression {
             position = try await reader.afterMovement(beyond: position.anchor.offset)
             _ = try await reader.verify(position, paragraph: 115)
         case "continuous":
+            guard editor.positionFile.annotations.count == 3,
+                  editor.positionFile.annotations.contains(where: { $0.note == "Persistent note" }),
+                  let frame = (web.navigationDelegate as? EPUBContinuousReader.Coordinator)?.frameForRegression(index: 0)
+            else { throw Failure("Annotations were not restored after relaunch") }
+            try await verifyAnnotationRendering(web, frame: frame)
             editor.readerFontSize = 22
             _ = try await reader.verify(position)
             prefs.readerPageSpread = true
@@ -105,6 +131,8 @@ private enum ReaderResumeRegression {
             position = try await reader.afterMovement(beyond: position.anchor.offset)
             _ = try await reader.verify(position)
         case "paged":
+            guard editor.positionFile.annotations.count == 3 else { throw Failure("Annotations were not restored in paged reader") }
+            try await verifyAnnotationRendering(web, frame: nil)
             prefs.readerLayout = "continuous"
             _ = try await reader.verify(position)
         default: throw Failure("Unknown phase \(phase)")
@@ -112,6 +140,15 @@ private enum ReaderResumeRegression {
         guard LibraryStore.prepareToQuit() else { throw Failure("Reader cannot quit") }
         try JSONEncoder().encode(position).write(to: expectedURL)
         print("PASS reader resume \(phase), offset \(position.anchor.offset)")
+    }
+
+    static func verifyAnnotationRendering(_ web: WKWebView, frame: WKFrameInfo?) async throws {
+        for _ in 0..<100 {
+            if let value = try? await web.probe("return window.CSS.highlights?.get('folio-reading-highlight')?.size || 0", frame: frame),
+               let count = value as? Int, count >= 1 { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        throw Failure("Persisted reading marks did not render in the active WebKit document")
     }
 
     static func turn(_ web: WKWebView, times: Int) async throws -> Int {

@@ -256,10 +256,19 @@ private final class LayoutRegressionDriver: ObservableObject {
         }
 
         for mode in 0...2 {
+            let expectedSelection = stores.map(\.selection)
             UserDefaults.standard.set(mode, forKey: "folio.libraryViewStyle")
             UserDefaults.standard.set(mode == 2 ? 1.7 : 0.7, forKey: "folio.libraryBookScale")
             try await settle(250)
             try await captureContent(of: library, name: "library-mode-\(mode)")
+            try require(stores.map(\.selection) == expectedSelection, "Changing library mode must retain each window's selected book")
+            if mode == 1 {
+                guard let collection = nativeView(library.contentView, identifier: "Folio.library.collection") else {
+                    throw FolioError.message("Missing central library host during tree-mode regression")
+                }
+                try require(!containsNativeTable(collection), "Lazy central tree must not create a native NSTableView")
+                print("PASS central library tree avoids NSTableView, with selection preserved in the tab group")
+            }
         }
 
         for cycle in 0..<18 {
@@ -368,6 +377,19 @@ private final class LayoutRegressionDriver: ObservableObject {
             }
         }
         print("END VIEW TREE \(name): views=\(cursor), maxDepth=10, truncated=\(truncated)")
+    }
+
+    private func nativeView(_ root: NSView?, identifier: String) -> NSView? {
+        guard let root else { return nil }
+        if root.identifier?.rawValue == identifier { return root }
+        for child in root.subviews {
+            if let match = nativeView(child, identifier: identifier) { return match }
+        }
+        return nil
+    }
+
+    private func containsNativeTable(_ view: NSView) -> Bool {
+        view is NSTableView || view.subviews.contains(where: containsNativeTable)
     }
 
     private func captureContent(of window: NSWindow, name: String) async throws {
