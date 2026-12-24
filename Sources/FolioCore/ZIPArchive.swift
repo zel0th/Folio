@@ -27,8 +27,8 @@ struct ZIPArchive {
 
     init(entries: [String: Data]) { self.entries = entries }
 
-    init(data: Data) throws {
-        guard data.count <= Self.maximumArchiveSize else { throw ZIPError.limit }
+    init(data: Data, archiveLimit: Int = ZIPArchive.maximumArchiveSize, expandedLimit: Int = ZIPArchive.maximumExpandedSize, cancellable: Bool = false) throws {
+        guard data.count <= archiveLimit else { throw ZIPError.limit }
         guard data.count >= 22 else { throw ZIPError.invalid("нет завершающей записи ZIP") }
         let bytes = [UInt8](data)
         var end: Int?
@@ -65,6 +65,7 @@ struct ZIPArchive {
         var names = Set<String>()
         var entryRanges: [Range<Int>] = []
         for _ in 0..<Int(count) {
+            if cancellable { try Task.checkCancellation() }
             guard cursor + 46 <= directoryEnd, read32(bytes, cursor) == 0x02014b50 else {
                 throw ZIPError.invalid("запись каталога ZIP")
             }
@@ -90,7 +91,7 @@ struct ZIPArchive {
             }
             guard expanded <= Self.maximumEntrySize else { throw ZIPError.limit }
             expandedTotal += Int(expanded)
-            guard expandedTotal <= Self.maximumExpandedSize else { throw ZIPError.limit }
+            guard expandedTotal <= expandedLimit else { throw ZIPError.limit }
             let rawName = Array(bytes[(cursor + 46)..<(cursor + 46 + nameSize)])
             let name = try decodeName(rawName, utf8Required: flags & 0x0800 != 0)
             let isDirectory = name.hasSuffix("/")

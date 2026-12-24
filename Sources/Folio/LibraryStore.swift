@@ -17,7 +17,18 @@ func sameBookURL(_ first: URL?, _ second: URL?) -> Bool {
 
 enum LibraryFilter: Hashable { case all, author(String), series(String), authorSeries(String, String), book(URL) }
 
-struct BookOpenRequest: Codable, Hashable { let url: URL; let mode: String }
+struct BookOpenRequest: Codable, Hashable {
+    let url: URL
+    let mode: String
+    let searchChapter: String?
+    let searchStamp: LibraryValidationStamp?
+    init(url: URL, mode: String, searchChapter: String? = nil, searchStamp: LibraryValidationStamp? = nil) {
+        self.url = url
+        self.mode = mode
+        self.searchChapter = searchChapter
+        self.searchStamp = searchStamp
+    }
+}
 
 struct ResourceChange: Identifiable {
     var id: String { path }
@@ -174,7 +185,19 @@ final class LibraryStore: ObservableObject {
     func openDocument(_ request: BookOpenRequest) {
         guard !Self.batchWritingPaths.contains(canonicalBookPath(request.url)) else { errorMessage = L("Идёт пакетное изменение книги."); return }
         do {
-            editor = try BookEditor(url: request.url)
+            if let stamp = request.searchStamp, LibraryValidationStamp.read(request.url) != stamp {
+                errorMessage = L("Файл изменён. Повторите поиск.")
+                return
+            }
+            let opened = try BookEditor(url: request.url)
+            if let chapter = request.searchChapter {
+                guard let stamp = request.searchStamp, LibraryValidationStamp.read(request.url) == stamp,
+                      opened.jumpToSearchChapter(chapter) else {
+                    errorMessage = L("Файл изменён. Повторите поиск.")
+                    return
+                }
+            }
+            editor = opened
             editor?.workspaceTab = request.mode
             selection = request.url
             if libraryURL == nil { libraryURL = request.url.deletingLastPathComponent() }
@@ -664,6 +687,17 @@ final class BookEditor: ObservableObject {
             errorMessage = L("Не удалось сохранить пометки. Проверьте объём текста и доступ к данным Folio.")
             return false
         }
+        return true
+    }
+
+    /// Search indexes normalized text rather than DOM offsets; open the exact
+    /// reading-order document, not a possibly incorrect character anchor.
+    @discardableResult
+    func jumpToSearchChapter(_ chapter: String) -> Bool {
+        guard document.readingOrder.contains(where: { $0.id == chapter }) else { return false }
+        readerPath = chapter
+        readerFragment = nil
+        readingPosition = nil
         return true
     }
 

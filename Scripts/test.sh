@@ -105,8 +105,8 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
     Sources/Folio/ReaderTextAnchor.swift Sources/Folio/ReadingPositionFile.swift \
-    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/LibraryMaintenance.swift Sources/Folio/Views/LibraryTree.swift \
-    Tests/Integration/LibraryRegression.swift Tests/Integration/ReadingPositionRegression.swift Tests/Integration/LibraryMaintenanceRegression.swift \
+    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/LibraryValidation.swift Sources/Folio/LibraryTextSearch.swift Sources/Folio/AnnotationMarkdownExport.swift Sources/Folio/LibraryMaintenance.swift Sources/Folio/Views/LibraryTree.swift \
+    Tests/Integration/LibraryRegression.swift Tests/Integration/ReadingPositionRegression.swift Tests/Integration/LibraryMaintenanceRegression.swift Tests/Integration/TextSearchExportRegression.swift \
     -o "$TEST_ROOT/library-tests"
 python3 Scripts/make-fixtures.py
 "$TEST_ROOT/library-tests" "$PROJECT_ROOT/build/Fixtures"

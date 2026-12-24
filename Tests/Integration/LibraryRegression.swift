@@ -196,5 +196,6 @@ struct LibraryRegression {
         print("PASS library scan, editor, repeated preview, binary resource, optimization, metadata merge, save+rename, backup, collision and concurrent-change integration")
         try await ReadingPositionRegression.run(fixtures: fixtures, root: temp)
         try await LibraryMaintenanceRegression.run(fixtures: fixtures, root: temp)
+        try await TextSearchExportRegression.run(fixtures: fixtures, root: temp)
     }
 }

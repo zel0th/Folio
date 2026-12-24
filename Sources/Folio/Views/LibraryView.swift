@@ -16,7 +16,7 @@ struct LibraryView: View {
     @FolioState private var expandedSidebarGroups: Set<String> = []
     @State private var recentBooks: [BookItem] = []
     private enum MaintenanceSheet: String, Identifiable {
-        case batch, duplicates
+        case batch, duplicates, fullText
         var id: String { rawValue }
     }
     @State private var maintenance: MaintenanceSheet?
@@ -34,6 +34,13 @@ struct LibraryView: View {
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                Button { maintenance = .fullText } label: {
+                    Label(L("Поиск по тексту книг"), systemImage: "doc.text.magnifyingglass")
+                }
+                .help(L("Поиск по тексту книг"))
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .accessibilityIdentifier("library-text-search")
+                .disabled(store.books.isEmpty || store.isBusy)
                 Button(action: store.importBooks) { Label(L("Добавить EPUB"), systemImage: "plus") }
                     .help(L("Добавить EPUB в библиотеку (⌘O)")).disabled(store.isBusy)
                 Button(action: store.refresh) { Label(L("Обновить"), systemImage: "arrow.clockwise") }
@@ -59,6 +66,19 @@ struct LibraryView: View {
             switch action {
             case .batch: BatchMetadataView(store: store, books: store.filteredBooks, onClose: { maintenance = nil })
             case .duplicates: DuplicateBooksView(books: store.books, reveal: store.reveal, onClose: { maintenance = nil })
+            case .fullText:
+                LibraryTextSearchView(books: store.books.map {
+                    LibraryTextSearchBook(url: $0.id, title: bookTitle($0), author: $0.metadata.authors.joined(separator: ", "))
+                }, onClose: { maintenance = nil }, open: { hit in
+                    guard LibraryValidationStamp.read(hit.book.url) == hit.stamp else {
+                        store.errorMessage = L("Файл изменён. Повторите поиск.")
+                        return
+                    }
+                    maintenance = nil
+                    let request = BookOpenRequest(url: hit.book.url, mode: "reader", searchChapter: hit.chapter, searchStamp: hit.stamp)
+                    DispatchQueue.main.async { openWindow(id: "book", value: request) }
+                })
+
             }
         }
         .navigationTitle(L("Библиотека"))

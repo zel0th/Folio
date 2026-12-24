@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 import FolioCore
 
 struct ReaderView: View {
@@ -63,6 +65,10 @@ struct ReaderView: View {
                         noteDraft = NoteDraft(existingID: nil, selection: selectedText, text: "")
                     } label: { Label(L("Добавить заметку"), systemImage: "note.text") }
                         .disabled(!annotationsEnabled || (selectedText == nil && editor.readerAnchor == nil))
+                    Divider()
+                    Button { exportAnnotations() } label: { Label(L("Экспортировать пометки в Markdown…"), systemImage: "square.and.arrow.up") }
+                        .disabled(!canExportAnnotations)
+                        .accessibilityIdentifier("reader-export-markdown")
                 } label: { Image(systemName: "bookmark.fill").accessibilityLabel(L("Добавить пометку")) }
                 .menuStyle(.borderlessButton).fixedSize()
                 .help(L("Добавить пометку"))
@@ -178,6 +184,28 @@ struct ReaderView: View {
         !editor.isDirty && !positionFile.annotationStorageError && preferences.readerLayout != "chapters"
     }
 
+    private var canExportAnnotations: Bool {
+        !editor.isDirty && !positionFile.annotationStorageError && !positionFile.annotations.isEmpty
+    }
+
+    private func exportAnnotations() {
+        guard canExportAnnotations else { return }
+        let panel = NSSavePanel()
+        panel.title = L("Экспортировать пометки в Markdown…")
+        panel.nameFieldStringValue = AnnotationMarkdownExport.suggestedFilename(metadata: editor.metadata)
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        panel.allowsOtherFileTypes = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard canExportAnnotations else { return }
+        let markdown = AnnotationMarkdownExport.render(metadata: editor.metadata,
+            annotations: positionFile.annotations, chapterTitles: chapterTitles, language: FolioLocalization.currentLanguage)
+        do { try AnnotationMarkdownExport.write(markdown, to: url) }
+        catch {
+            editor.errorMessage = L("Не удалось экспортировать пометки. Выберите новое имя файла Markdown.")
+        }
+    }
+
     private func addBookmark() {
         if editor.addAnnotation(kind: .bookmark) { annotationsVisible = true }
     }
@@ -203,7 +231,15 @@ struct ReaderView: View {
 
     private var annotationPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("Пометки")).font(.headline).padding(.horizontal, 12)
+            HStack {
+                Text(L("Пометки")).font(.headline)
+                Spacer()
+                Button { exportAnnotations() } label: { Image(systemName: "square.and.arrow.up") }
+                    .help(L("Экспортировать пометки в Markdown…"))
+                    .accessibilityLabel(L("Экспортировать пометки в Markdown…"))
+                    .disabled(!canExportAnnotations)
+                    .buttonStyle(.borderless)
+            }.padding(.horizontal, 12)
             if preferences.readerLayout == "chapters" {
                 Text(L("Для точных пометок выберите страницы или сплошное полотно."))
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)

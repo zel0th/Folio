@@ -528,6 +528,61 @@ EPUB содержит цифровую подпись. Переименован�
 Точные копии|Exact copies|Exakte Kopien|Copies exactes|Copias exactas
 Возможные дубликаты|Possible duplicates|Mögliche Duplikate|Doublons possibles|Posibles duplicados
 EPUB содержит цифровую подпись. Пакетное изменение метаданных сделает её недействительной.|This EPUB is digitally signed. Batch metadata editing would invalidate its signature.|Dieses EPUB ist digital signiert. Eine Stapelbearbeitung der Metadaten würde die Signatur ungültig machen.|Cet EPUB est signé numériquement. La modification groupée des métadonnées invaliderait sa signature.|Este EPUB tiene una firma digital. La edición de metadatos por lotes invalidaría su firma.
+Файл изменён. Повторите поиск.|The file has changed. Search again.|Die Datei wurde geändert. Suchen Sie erneut.|Le fichier a changé. Relancez la recherche.|El archivo ha cambiado. Vuelve a buscar.
+Поиск по тексту книг|Search book text|Buchtexte durchsuchen|Rechercher dans les livres|Buscar en el texto de los libros
+Поиск по содержимому|Content search|Inhaltssuche|Recherche dans le contenu|Búsqueda de contenido
+Поиск по сохранённым главам всех книг библиотеки, без обращения к сети.|Search saved chapters of every book in the library without accessing the network.|Gespeicherte Kapitel aller Bücher der Bibliothek ohne Netzwerkzugriff durchsuchen.|Rechercher dans les chapitres enregistrés de toute la bibliothèque sans accès au réseau.|Buscar en los capítulos guardados de toda la biblioteca sin acceder a la red.
+Слово или фраза|Word or phrase|Wort oder Ausdruck|Mot ou expression|Palabra o frase
+Запрос слишком длинный.|The query is too long.|Die Suchanfrage ist zu lang.|La requête est trop longue.|La consulta es demasiado larga.
+Отменить|Cancel|Abbrechen|Annuler|Cancelar
+Проверено %d из %d|Checked %d of %d|%d von %d geprüft|%d sur %d vérifiés|%d de %d revisados
+Совпадений в главах: %d · Книг проверено: %d|Matching chapters: %d · Books checked: %d|Passende Kapitel: %d · Geprüfte Bücher: %d|Chapitres correspondants : %d · Livres vérifiés : %d|Capítulos coincidentes: %d · Libros revisados: %d
+Показано первых %d совпадений; уточните запрос.|Showing the first %d matches; refine your query.|Die ersten %d Treffer werden angezeigt; präzisieren Sie die Suche.|Les %d premiers résultats sont affichés ; précisez la recherche.|Se muestran las primeras %d coincidencias; precisa la búsqueda.
+Книг с неполным поиском или ошибками: %d|Books with incomplete searches or errors: %d|Bücher mit unvollständiger Suche oder Fehlern: %d|Livres avec recherche incomplète ou erreur : %d|Libros con búsqueda incompleta o errores: %d
+Показано первых %d сообщений.|Showing the first %d messages.|Die ersten %d Meldungen werden angezeigt.|Les %d premiers messages sont affichés.|Se muestran los primeros %d mensajes.
+Совпадений нет|No matches|Keine Treffer|Aucun résultat|Sin coincidencias
+Измените запрос или проверьте сообщения о неполном поиске.|Change the query or check the incomplete-search messages.|Ändern Sie die Suche oder prüfen Sie die Meldungen zur unvollständigen Suche.|Modifiez la requête ou consultez les messages de recherche incomplète.|Cambia la consulta o revisa los mensajes de búsqueda incompleta.
+Открыть главу|Open chapter|Kapitel öffnen|Ouvrir le chapitre|Abrir capítulo
+Введите слово или фразу. Повторный поиск использует локальный кэш неизменённых книг.|Enter a word or phrase. Subsequent searches use the local cache of unchanged books.|Geben Sie ein Wort oder einen Ausdruck ein. Weitere Suchen nutzen den lokalen Cache unveränderter Bücher.|Saisissez un mot ou une expression. Les recherches suivantes utilisent le cache local des livres inchangés.|Introduce una palabra o frase. Las siguientes búsquedas usan la caché local de los libros sin cambios.
+Снимки текста хранятся только в локальном кэше. Показаны главы, а не точные позиции на странице.|Text snapshots remain in the local cache only. Results show chapters, not exact page positions.|Textkopien bleiben nur im lokalen Cache. Die Ergebnisse zeigen Kapitel, keine exakten Seitenpositionen.|Les instantanés de texte restent uniquement dans le cache local. Les résultats désignent des chapitres, pas des positions exactes sur la page.|Las copias de texto solo se guardan en la caché local. Los resultados muestran capítulos, no posiciones exactas en la página.
+Очистить кэш поиска…|Clear search cache…|Suchcache leeren…|Vider le cache de recherche…|Borrar caché de búsqueda…
+Не удалось очистить кэш.|Could not clear the cache.|Der Cache konnte nicht geleert werden.|Impossible de vider le cache.|No se pudo borrar la caché.
+Очистить кэш поиска?|Clear search cache?|Suchcache leeren?|Vider le cache de recherche ?|¿Borrar la caché de búsqueda?
+Очистить|Clear|Leeren|Vider|Borrar
+Книги и пометки останутся без изменений.|Books and annotations will remain unchanged.|Bücher und Anmerkungen bleiben unverändert.|Les livres et annotations resteront inchangés.|Los libros y las anotaciones permanecerán sin cambios.
+Книгу не удалось прочитать или она превышает предел поиска.|The book could not be read or exceeds the search limit.|Das Buch konnte nicht gelesen werden oder überschreitet das Suchlimit.|Le livre est illisible ou dépasse la limite de recherche.|No se pudo leer el libro o supera el límite de búsqueda.
+Главы не включены в поиск: %d (формат, размер или ошибка XML).|Chapters not searched: %d (format, size or XML error).|Nicht durchsuchte Kapitel: %d (Format, Größe oder XML-Fehler).|Chapitres non consultés : %d (format, taille ou erreur XML).|Capítulos no buscados: %d (formato, tamaño o error XML).
+Экспортировать пометки в Markdown…|Export annotations to Markdown…|Anmerkungen als Markdown exportieren…|Exporter les annotations en Markdown…|Exportar anotaciones a Markdown…
+Не удалось экспортировать пометки. Выберите новое имя файла Markdown.|Could not export annotations. Choose a new Markdown filename.|Anmerkungen konnten nicht exportiert werden. Wählen Sie einen neuen Markdown-Dateinamen.|Impossible d’exporter les annotations. Choisissez un nouveau nom de fichier Markdown.|No se pudieron exportar las anotaciones. Elige un nuevo nombre de archivo Markdown.
+Без названия|Untitled|Ohne Titel|Sans titre|Sin título
+Ресурс|Resource|Ressource|Ressource|Recurso
+Смещение UTF-16|UTF-16 offset|UTF-16-Position|Décalage UTF-16|Desplazamiento UTF-16
+Скопировать отчёт|Copy report|Bericht kopieren|Copier le rapport|Copiar informe
+Ошибок: %d · Предупреждений: %d · Ограничений: %d|Errors: %d · Warnings: %d · Limitations: %d|Fehler: %d · Warnungen: %d · Einschränkungen: %d|Erreurs : %d · Avertissements : %d · Limitations : %d|Errores: %d · Advertencias: %d · Limitaciones: %d
+Показать замечания|Show findings|Befunde anzeigen|Afficher les constats|Mostrar resultados
+Все|All|Alle|Tous|Todos
+Ошибки|Errors|Fehler|Erreurs|Errores
+Предупреждения|Warnings|Warnungen|Avertissements|Advertencias
+Ограничения|Limitations|Einschränkungen|Limitations|Limitaciones
+Проверьте исходный файл или восстановите рабочую копию.|Check the source file or restore a working copy.|Prüfen Sie die Quelldatei oder stellen Sie eine funktionierende Kopie wieder her.|Vérifiez le fichier source ou restaurez une copie fonctionnelle.|Revisa el archivo original o restaura una copia funcional.
+Для полной проверки стандарта используйте EPUBCheck отдельно. Folio не запускает и не устанавливает его автоматически.|For full standards validation, use EPUBCheck separately. Folio does not run or install it automatically.|Verwenden Sie EPUBCheck separat für eine vollständige Standardprüfung. Folio startet oder installiert es nicht automatisch.|Pour vérifier entièrement la conformité, utilisez EPUBCheck séparément. Folio ne le lance ni ne l’installe automatiquement.|Para validar completamente el estándar, usa EPUBCheck por separado. Folio no lo ejecuta ni instala automáticamente.
+Не указан идентификатор книги.|The book identifier is missing.|Die Buchkennung fehlt.|L’identifiant du livre manque.|Falta el identificador del libro.
+Ресурс повторяется в списке чтения.|A resource is repeated in the reading order.|Eine Ressource erscheint mehrfach in der Lesereihenfolge.|Une ressource est répétée dans l’ordre de lecture.|Un recurso se repite en el orden de lectura.
+Не найдено оглавление EPUB.|EPUB navigation was not found.|Das EPUB-Inhaltsverzeichnis fehlt.|La navigation EPUB est introuvable.|No se encontró la navegación EPUB.
+Основной идентификатор OPF некорректен.|The primary OPF identifier is invalid.|Die primäre OPF-Kennung ist ungültig.|L’identifiant OPF principal est incorrect.|El identificador principal OPF no es válido.
+Отсутствует ресурс.|A resource is missing.|Eine Ressource fehlt.|Une ressource manque.|Falta un recurso.
+Ошибка XML.|XML error.|XML-Fehler.|Erreur XML.|Error de XML.
+Необычный тип ресурса в списке чтения.|Unusual resource type in the reading order.|Ungewöhnlicher Ressourcentyp in der Lesereihenfolge.|Type de ressource inhabituel dans l’ordre de lecture.|Tipo de recurso inusual en el orden de lectura.
+Внутренняя ссылка ведёт к отсутствующему или недопустимому ресурсу.|An internal link points to a missing or invalid resource.|Ein interner Link verweist auf eine fehlende oder ungültige Ressource.|Un lien interne pointe vers une ressource absente ou invalide.|Un enlace interno apunta a un recurso ausente o no válido.
+Дополнительная проверка ресурса ограничена размером или сложностью.|Additional resource inspection is limited by size or complexity.|Die zusätzliche Ressourcenprüfung ist durch Größe oder Komplexität begrenzt.|La vérification approfondie de la ressource est limitée par sa taille ou sa complexité.|La revisión adicional del recurso está limitada por su tamaño o complejidad.
+Проверьте поля во вкладке сведений о книге.|Review the fields in the book information tab.|Prüfen Sie die Felder unter Buchinformationen.|Vérifiez les champs de l’onglet Informations sur le livre.|Revisa los campos de la pestaña de información del libro.
+Добавьте обложку в сведениях о книге, если она нужна.|Add a cover in the book information tab if needed.|Fügen Sie bei Bedarf ein Cover in den Buchinformationen hinzu.|Ajoutez une couverture dans les informations du livre si nécessaire.|Añade una portada en la información del libro si hace falta.
+Сверьте манифест, порядок чтения и оглавление в исходном EPUB.|Check the manifest, reading order and navigation in the source EPUB.|Prüfen Sie Manifest, Lesereihenfolge und Inhaltsverzeichnis im Quell-EPUB.|Vérifiez le manifeste, l’ordre de lecture et la navigation dans l’EPUB source.|Revisa el manifiesto, el orden de lectura y la navegación del EPUB original.
+Откройте указанный ресурс в редакторе и проверьте XML или относительный путь.|Open the specified resource in the editor and check its XML or relative path.|Öffnen Sie die angegebene Ressource im Editor und prüfen Sie XML oder relativen Pfad.|Ouvrez la ressource indiquée dans l’éditeur et vérifiez son XML ou son chemin relatif.|Abre el recurso indicado en el editor y revisa el XML o la ruta relativa.
+Проверьте этот ресурс внешним валидатором.|Check this resource with an external validator.|Prüfen Sie die Ressource mit einem externen Validator.|Vérifiez cette ressource avec un validateur externe.|Revisa este recurso con un validador externo.
+Обновления|Updates|Updates|Mises à jour|Actualizaciones
+Открыть выпуски…|Open releases…|Veröffentlichungen öffnen…|Ouvrir les versions…|Abrir versiones…
+Проверяйте выпуски вручную; Folio не загружает и не устанавливает обновления автоматически.|Check releases manually; Folio does not download or install updates automatically.|Prüfen Sie Veröffentlichungen manuell; Folio lädt oder installiert Updates nicht automatisch.|Consultez les versions manuellement ; Folio ne télécharge ni n’installe automatiquement les mises à jour.|Revisa las versiones manualmente; Folio no descarga ni instala actualizaciones automáticamente.
 """#
 }
 

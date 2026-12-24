@@ -146,6 +146,7 @@ private final class LayoutRegressionDriver: ObservableObject {
         }
         root = manager.temporaryDirectory.appendingPathComponent("Folio-Layout-\(UUID().uuidString)", isDirectory: true)
         booksDirectory = root.appendingPathComponent("Books", isDirectory: true)
+        setenv("FOLIO_TEXT_CACHE_DIRECTORY", root.appendingPathComponent("TextSearchCache", isDirectory: true).path, 1)
         try manager.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
         let fixtureDirectory = URL(fileURLWithPath: fixturePath, isDirectory: true)
         let fixtures = try manager.contentsOfDirectory(at: fixtureDirectory, includingPropertiesForKeys: nil)
@@ -254,6 +255,33 @@ private final class LayoutRegressionDriver: ObservableObject {
             try await settle(250)
             try await captureContent(of: library, name: darkAppearance ? "library-dark" : "library-light")
         }
+
+        // Exercise the real SwiftUI search sheet body with a completed local
+        // text search in a native window, independently of the tab controller.
+        let searchBooks = expanded.prefix(3).map {
+            LibraryTextSearchBook(url: $0.id, title: $0.metadata.title, author: $0.metadata.authors.joined(separator: ", "))
+        }
+        let searchModel = LibraryTextSearchModel()
+        searchModel.start(books: searchBooks, query: "тишины")
+        for _ in 0..<200 {
+            if !searchModel.isSearching { break }
+            try await settle(20)
+        }
+        try require(searchModel.report?.hits.isEmpty == false, "Search sheet model failed to find synthetic book text")
+        let searchWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        searchWindow.tabbingMode = .disallowed
+        searchWindow.isReleasedWhenClosed = false
+        searchWindow.title = "Folio search regression"
+        searchWindow.contentView = NSHostingView(rootView: LibraryTextSearchView(books: searchBooks,
+            onClose: {}, open: { _ in }, model: searchModel, initialQuery: "тишины").tint(.orange))
+        searchWindow.makeKeyAndOrderFront(nil)
+        try await settle(150)
+        try await captureContent(of: searchWindow, name: "library-text-search-results")
+        searchWindow.close()
+        library.makeKeyAndOrderFront(nil)
+        try await settle()
+        print("PASS native full-text search results view with synthetic books")
 
         for mode in 0...2 {
             let expectedSelection = stores.map(\.selection)

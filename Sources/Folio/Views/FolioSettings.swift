@@ -39,6 +39,11 @@ struct FolioSettings: View {
                     Text("Solarized · " + L("Тёмная")).tag("solarizedDark")
                 }
             }
+            Section(L("Обновления")) {
+                Link(L("Открыть выпуски…"), destination: URL(string: "https://github.com/zel0th/Folio/releases")!)
+                Text(L("Проверяйте выпуски вручную; Folio не загружает и не устанавливает обновления автоматически."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section(L("Источники метаданных")) {
                 SecureField(L("Ключ Google Books API"), text: $googleKey)
                 Text(L("Для Open Library и открытых страниц ЛитРес ключ не нужен."))

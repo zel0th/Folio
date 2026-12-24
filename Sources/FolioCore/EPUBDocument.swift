@@ -12,11 +12,21 @@ public final class EPUBDocument {
     private var package: XMLDocument
     private let dcURI = "http://purl.org/dc/elements/1.1/"
 
-    public init(url: URL) throws {
+    public convenience init(url: URL) throws {
+        try self.init(url: url, forTextSearch: false)
+    }
+
+    private init(url: URL, forTextSearch: Bool) throws {
+        let archiveLimit = forTextSearch ? EPUBTextIndex.maximumArchiveBytes : ZIPArchive.maximumArchiveSize
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard (attrs[.size] as? NSNumber)?.int64Value ?? 0 <= 262_144_000 else { throw EPUBError.invalid("EPUB слишком велик: предел — 250 МБ.") }
+        guard (attrs[.size] as? NSNumber)?.int64Value ?? 0 <= Int64(archiveLimit) else {
+            if forTextSearch { throw ZIPError.limit }
+            throw EPUBError.invalid("EPUB слишком велик: предел — 250 МБ.")
+        }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        archive = try ZIPArchive(data: data)
+        archive = try ZIPArchive(data: data, archiveLimit: archiveLimit,
+                                 expandedLimit: forTextSearch ? EPUBTextIndex.maximumExpandedBytes : ZIPArchive.maximumExpandedSize,
+                                 cancellable: forTextSearch)
         guard archive.entries["mimetype"] == Data("application/epub+zip".utf8) else { throw EPUBError.invalid("Файл не является EPUB: отсутствует корректный mimetype.") }
         guard let containerData = archive.entries["META-INF/container.xml"] else { throw EPUBError.invalid("В EPUB отсутствует META-INF/container.xml.") }
         let container = try Self.parseXML(containerData)
@@ -432,6 +442,139 @@ public final class EPUBDocument {
         let meta = XMLElement(name: opfName("meta")); setAttribute(meta, "name", "cover"); setAttribute(meta, "content", item.attribute(forName: "id")!.stringValue!); node.addChild(meta)
         refreshModified(in: node)
         try syncPackage()
+    }
+
+    /// Builds a bounded plain-text snapshot of the saved reading order; never renders or
+    /// executes a document and never writes an EPUB. Large or malformed books are reported
+    /// by the caller instead of producing a misleading complete search.
+    public static func makeTextIndex(url: URL) throws -> EPUBTextIndex {
+        try Task.checkCancellation()
+        let document = try EPUBDocument(url: url, forTextSearch: true)
+        var chapters: [EPUBTextChapter] = []
+        var skipped = 0
+        var textBytes = 0
+        var seen = Set<String>()
+        for resource in document.readingOrder {
+            try Task.checkCancellation()
+            guard seen.insert(resource.id).inserted else { continue }
+            guard ["application/xhtml+xml", "text/html"].contains(resource.mediaType),
+                  let data = document.archive.entries[resource.id],
+                  resource.id.utf8.count <= 4096,
+                  data.count <= EPUBTextIndex.maximumChapterSourceBytes,
+                  let text = EPUBTextExtractor.extract(data,
+                    limit: min(EPUBTextIndex.maximumChapterTextBytes, EPUBTextIndex.maximumTextBytes - textBytes - resource.id.utf8.count)) else {
+                skipped += 1
+                continue
+            }
+            textBytes += text.utf8.count + resource.id.utf8.count
+            chapters.append(EPUBTextChapter(path: resource.id, text: text))
+        }
+        try Task.checkCancellation()
+        return EPUBTextIndex(chapters: chapters, skippedChapters: skipped)
+    }
+
+    /// An advisory EPUB inspection, not a normative schema/EPUBCheck run.
+    /// No resource is changed, external URLs are never opened, and findings
+    /// retain a bounded set of exact archive paths/references.
+    public func detailedValidation() throws -> EPUBDiagnosticReport {
+        var report = EPUBDiagnosticReport()
+        let info = metadata
+        if info.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { report.add(.init(.missingTitle)) }
+        if info.authors.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { report.add(.init(.missingAuthor)) }
+        if info.language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { report.add(.init(.missingLanguage)) }
+        if info.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { report.add(.init(.missingIdentifier)) }
+        if coverData == nil { report.add(.init(.missingCover)) }
+        if let node = metadataElement {
+            let primary = package.rootElement()?.attribute(forName: "unique-identifier")?.stringValue
+            if primary?.isEmpty != false || !dcElements("identifier", in: node).contains(where: {
+                $0.attribute(forName: "id")?.stringValue == primary && !($0.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }) {
+                report.add(.init(.invalidPrimaryIdentifier, resource: packagePath, reference: primary))
+            }
+        }
+        if let manifest, let spine {
+            let items = children("item", in: manifest)
+            let hasNavigation: Bool
+            if isEPUB3 {
+                hasNavigation = items.contains { item in
+                    (item.attribute(forName: "properties")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).contains("nav") &&
+                    item.attribute(forName: "media-type")?.stringValue == "application/xhtml+xml"
+                }
+            } else {
+                let ncxID = spine.attribute(forName: "toc")?.stringValue
+                hasNavigation = ncxID != nil && items.contains {
+                    $0.attribute(forName: "id")?.stringValue == ncxID &&
+                    $0.attribute(forName: "media-type")?.stringValue == "application/x-dtbncx+xml"
+                }
+            }
+            if !hasNavigation { report.add(.init(.missingNavigation, resource: packagePath)) }
+        }
+        let order = readingOrder
+        if order.isEmpty { report.add(.init(.emptyReadingOrder, resource: packagePath)) }
+        var seen = Set<String>()
+        for item in order {
+            if !seen.insert(item.id).inserted { report.add(.init(.repeatedSpineResource, resource: item.id)) }
+            // SVG is also a valid content document in the spine. Other
+            // resource types may have a fallback, so report rather than repair.
+            if !["application/xhtml+xml", "text/html", "image/svg+xml"].contains(item.mediaType) {
+                report.add(.init(.invalidSpineMedia, resource: item.id, reference: item.mediaType))
+            }
+        }
+        for resource in resources {
+            try Task.checkCancellation()
+            guard let data = archive.entries[resource.id] else {
+                report.add(.init(.missingResource, resource: resource.id))
+                continue
+            }
+            guard ["application/xhtml+xml", "text/html", "image/svg+xml", "application/x-dtbncx+xml", "application/smil+xml"].contains(resource.mediaType) else { continue }
+            // Bound additional DOM inspections; normal validation remains the
+            // original save guard, which is not the same as this advisory pass.
+            guard data.count <= 8 * 1024 * 1024 else { report.add(.init(.uninspectedResource, resource: resource.id)); continue }
+            guard let xml = try? Self.parseXML(data), let root = xml.rootElement() else {
+                report.add(.init(resource.mediaType == "text/html" ? .uninspectedResource : .invalidXML, resource: resource.id))
+                continue
+            }
+            let documentBase = ReferenceBase(path: resource.id)
+            var htmlBase = documentBase
+            if root.localName?.lowercased() == "html",
+               let element = try xml.nodes(forXPath: "//*[local-name()='base'][@href]").first as? XMLElement,
+               let value = element.attribute(forName: "href")?.stringValue {
+                htmlBase = Self.derivedBase(value, from: documentBase)
+            }
+            let attributes: Set<String> = ["href", "src", "poster", "data"]
+            // Iterative, depth-first traversal to avoid unbounded recursion.
+            var stack: [(XMLElement, ReferenceBase)] = [(root, htmlBase)]
+            var visited = 0
+            while let (element, inherited) = stack.popLast() {
+                visited += 1
+                if visited % 256 == 0 { try Task.checkCancellation() }
+                if visited > 100_000 || stack.count > 100_000 {
+                    report.add(.init(.uninspectedResource, resource: resource.id))
+                    break
+                }
+                var base = inherited
+                if let xmlBase = element.attributes?.first(where: {
+                    $0.name == "xml:base" || ($0.localName == "base" && $0.uri == "http://www.w3.org/XML/1998/namespace")
+                }), let value = xmlBase.stringValue {
+                    base = Self.derivedBase(value, from: inherited)
+                }
+                if !base.external, element.localName?.lowercased() != "base" {
+                    for attribute in element.attributes ?? [] {
+                        guard attributes.contains(attribute.localName?.lowercased() ?? ""),
+                              let value = attribute.stringValue,
+                              !value.isEmpty, !value.hasPrefix("#"), !value.hasPrefix("?"), !Self.externalReference(value),
+                              !Self.referenceParts(value).0.hasSuffix("/") else { continue }
+                        if let target = Self.referencePath(value, base: base), archive.entries[target] != nil { continue }
+                        // Bound user-facing reference text as well as row count.
+                        report.add(.init(.missingLinkedResource, resource: resource.id, reference: String(value.prefix(512))))
+                    }
+                }
+                for child in (element.children ?? []).reversed() {
+                    if let child = child as? XMLElement { stack.append((child, base)) }
+                }
+            }
+        }
+        return report
     }
 
     public func validate() -> [String] {

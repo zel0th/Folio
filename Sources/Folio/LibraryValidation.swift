@@ -5,7 +5,7 @@ import FolioCore
 
 /// A read-only validation snapshot of the saved EPUB. Never reuse it after a
 /// replacement or in-place write, even when the path and file size stay equal.
-struct LibraryValidationStamp: Equatable, Sendable {
+struct LibraryValidationStamp: Codable, Hashable, Sendable {
     let size: Int64
     let inode: UInt64
     let device: UInt64
@@ -29,6 +29,7 @@ struct LibraryValidationReport: Sendable {
     let url: URL
     let stamp: LibraryValidationStamp
     let issues: [String]
+    let diagnostics: EPUBDiagnosticReport
     let checkedAt: Date
 }
 
@@ -78,10 +79,12 @@ final class LibraryValidationModel: ObservableObject {
             try Task.checkCancellation()
             let issues = document.validate()
             try Task.checkCancellation()
+            let diagnostics = try document.detailedValidation()
+            try Task.checkCancellation()
             guard let after = LibraryValidationStamp.read(url), before == after else {
                 throw LibraryValidationError.changedDuringRead
             }
-            return LibraryValidationReport(url: url, stamp: after, issues: issues, checkedAt: Date())
+            return LibraryValidationReport(url: url, stamp: after, issues: issues, diagnostics: diagnostics, checkedAt: Date())
         }
         self.worker = worker
         completion = Task { [weak self] in
