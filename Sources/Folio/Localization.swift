@@ -522,6 +522,17 @@ EPUB содержит цифровую подпись. Переименован�
 Предпросмотр изменений|Preview changes|Änderungen prüfen|Aperçu des modifications|Vista previa de cambios
 Применить изменения|Apply changes|Änderungen anwenden|Appliquer les modifications|Aplicar cambios
 Проверка файлов…|Checking files…|Dateien werden geprüft…|Vérification des fichiers…|Comprobando archivos…
+Сравнение контрольных сумм…|Comparing checksums…|Prüfsummen werden verglichen…|Comparaison des sommes de contrôle…|Comparando sumas de comprobación…
+Сравнение названий и авторов…|Comparing titles and authors…|Titel und Autoren werden verglichen…|Comparaison des titres et des auteurs…|Comparando títulos y autores…
+Подготовка групп…|Preparing groups…|Gruppen werden vorbereitet…|Préparation des groupes…|Preparando grupos…
+Поиск дубликатов отменён.|Duplicate search cancelled.|Duplikatsuche abgebrochen.|Recherche de doublons annulée.|Búsqueda de duplicados cancelada.
+Каталог изменился. Повторите поиск.|The catalog changed. Search again.|Der Katalog wurde geändert. Erneut suchen.|Le catalogue a changé. Relancez la recherche.|El catálogo ha cambiado. Busca de nuevo.
+Повторить поиск|Search again|Erneut suchen|Relancer la recherche|Buscar de nuevo
+Показан результат предыдущей завершённой проверки.|Showing the result of the previous completed scan.|Ergebnis der letzten abgeschlossenen Prüfung wird angezeigt.|Résultat de la dernière vérification terminée affiché.|Se muestra el resultado de la última comprobación finalizada.
+Групп: %d · Записей: %d|Groups: %d · Entries: %d|Gruppen: %d · Einträge: %d|Groupes : %d · Entrées : %d|Grupos: %d · Entradas: %d
+Страница %d из %d|Page %d of %d|Seite %d von %d|Page %d sur %d|Página %d de %d
+Книг в группе: %d|Books in group: %d|Bücher in Gruppe: %d|Livres dans le groupe : %d|Libros en el grupo: %d
+Копировать путь|Copy path|Pfad kopieren|Copier le chemin|Copiar ruta
 Проверьте изменения и имена файлов. Оригиналы будут сохранены в резервных копиях.|Review changes and filenames. Originals will be backed up.|Prüfen Sie Änderungen und Dateinamen. Originale werden gesichert.|Vérifiez les modifications et les noms de fichiers. Les originaux seront sauvegardés.|Revise los cambios y los nombres de archivo. Se guardarán copias de los originales.
 Снять выбор|Deselect all|Auswahl aufheben|Tout désélectionner|Deseleccionar todo
 Точные копии имеют одинаковый размер и SHA-256. Совпадение названия и авторов лишь указывает на возможные дубликаты. Файлы не удаляются.|Exact copies have the same size and SHA-256. Matching title and authors indicate only possible duplicates. No files are deleted.|Exakte Kopien haben gleiche Größe und SHA-256. Gleiche Titel und Autoren weisen nur auf mögliche Duplikate hin. Keine Dateien werden gelöscht.|Les copies exactes ont la même taille et le même SHA-256. Un titre et des auteurs identiques indiquent seulement des doublons possibles. Aucun fichier n’est supprimé.|Las copias exactas tienen el mismo tamaño y SHA-256. Un título y autores iguales solo indican posibles duplicados. No se elimina ningún archivo.

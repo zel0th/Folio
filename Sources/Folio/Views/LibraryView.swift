@@ -65,7 +65,12 @@ struct LibraryView: View {
         .sheet(item: $maintenance) { action in
             switch action {
             case .batch: BatchMetadataView(store: store, books: store.filteredBooks, onClose: { maintenance = nil })
-            case .duplicates: DuplicateBooksView(books: store.books, reveal: store.reveal, onClose: { maintenance = nil })
+            case .duplicates:
+                DuplicateBooksView(books: store.books, reveal: store.reveal, onClose: { maintenance = nil },
+                    catalogGeneration: store.duplicateCatalogGeneration,
+                    catalogStillCurrent: { generation in
+                        generation == store.duplicateCatalogGeneration && !store.isBusy
+                    })
             case .fullText:
                 LibraryTextSearchView(books: store.books.map {
                     LibraryTextSearchBook(url: $0.id, title: bookTitle($0), author: $0.metadata.authors.joined(separator: ", "))

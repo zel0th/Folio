@@ -48,6 +48,7 @@ final class LibraryStore: ObservableObject {
     private static var batchWritingPaths = Set<String>()
     @Published var books: [BookItem] = [] {
         didSet {
+            duplicateCatalogGeneration &+= 1
             filteredSnapshot = nil
             booksByURL = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
@@ -79,6 +80,9 @@ final class LibraryStore: ObservableObject {
     private var accessURL: URL?
     private var refreshRequested = false
     private var refreshGeneration = 0
+    // Duplicate review snapshots are invalidated even if a refresh yields
+    // equal-looking metadata (the actual book bytes may have changed).
+    private(set) var duplicateCatalogGeneration = 0
     private var booksByURL: [URL: BookItem] = [:]
     private var filteredSnapshot: [BookItem]?
     private var sidebarSelectionGeneration = 0
@@ -228,6 +232,7 @@ final class LibraryStore: ObservableObject {
     func refresh() {
         guard let folder = libraryURL else { return }
         guard !isBusy else { refreshRequested = true; return }
+        duplicateCatalogGeneration &+= 1
         isBusy = true
         refreshGeneration += 1
         let generation = refreshGeneration
@@ -735,11 +740,18 @@ final class BookEditor: ObservableObject {
 
     deinit { if let root = previewRootURL { try? FileManager.default.removeItem(at: root) } }
 
-    nonisolated static func fingerprint(_ url: URL) throws -> String {
+    nonisolated static func fingerprint(_ url: URL, checkCancellation: () throws -> Void = {}) throws -> String {
+        try checkCancellation()
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()
-        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+        while true {
+            try checkCancellation()
+            guard let data = try handle.read(upToCount: 1_048_576), !data.isEmpty else { break }
+            try checkCancellation()
+            hash.update(data: data)
+        }
+        try checkCancellation()
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 

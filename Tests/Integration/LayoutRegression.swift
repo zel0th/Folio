@@ -283,6 +283,67 @@ private final class LayoutRegressionDriver: ObservableObject {
         try await settle()
         print("PASS native full-text search results view with synthetic books")
 
+        // Open the actual maintenance sheet with the disposable library
+        // fixtures; its own onAppear must start the asynchronous scan.
+        let duplicateModel = DuplicateReviewModel()
+        let duplicateSheetWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 790, height: 580),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        duplicateSheetWindow.tabbingMode = .disallowed
+        duplicateSheetWindow.isReleasedWhenClosed = false
+        let duplicateSheetHost = NSHostingView(rootView: DuplicateBooksView(books: expanded,
+            reveal: { _ in }, onClose: {}, model: duplicateModel))
+        duplicateSheetWindow.contentView = duplicateSheetHost
+        duplicateSheetWindow.makeKeyAndOrderFront(nil)
+        for _ in 0..<200 {
+            if duplicateModel.result != nil || duplicateModel.report != nil { break }
+            try await settle(20)
+        }
+        try require(duplicateModel.result != nil && duplicateModel.isCurrent && !duplicateModel.isScanning,
+                    "Opening duplicate search must finish a disposable-library scan without blocking the native window")
+        duplicateSheetHost.layoutSubtreeIfNeeded()
+        duplicateSheetWindow.displayIfNeeded()
+        let sheetPoint = duplicateSheetWindow.convertToScreen(NSRect(x: 395, y: 290, width: 1, height: 1)).origin
+        _ = duplicateSheetHost.accessibilityHitTest(sheetPoint)
+        duplicateSheetWindow.close()
+        try await settle()
+
+        // Exercise the exact bounded result view the duplicate sheet uses,
+        // with a synthetic group large enough to expose unbounded AX trees.
+        let largeDuplicates = (0..<16_003).map { index in
+            BookItem(id: booksDirectory.appendingPathComponent("catalog-only-\(index).epub"),
+                     metadata: BookMetadata(title: "Long synthetic duplicate review \(index)", authors: ["Test"]),
+                     coverData: nil, fileSize: Int64(index))
+        }
+        let duplicateIndex = DuplicateReviewIndex(groups: [DuplicateGroup(kind: .probable, books: largeDuplicates)])
+        let duplicateWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 790, height: 580),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        duplicateWindow.tabbingMode = .disallowed
+        duplicateWindow.isReleasedWhenClosed = false
+        duplicateWindow.title = "Folio duplicate review regression"
+        let duplicateHost = NSHostingView(rootView: DuplicateReviewResults(result: duplicateIndex,
+            pageIndex: 0, showPage: { _ in }, reveal: { _ in }))
+        duplicateWindow.contentView = duplicateHost
+        duplicateWindow.makeKeyAndOrderFront(nil)
+        for page in [0, duplicateIndex.pageCount - 1] {
+            duplicateHost.rootView = DuplicateReviewResults(result: duplicateIndex, pageIndex: page,
+                showPage: { _ in }, reveal: { _ in })
+            try await settle(120)
+            duplicateHost.layoutSubtreeIfNeeded()
+            duplicateWindow.displayIfNeeded()
+            try require(!containsNativeTable(duplicateHost), "Duplicate review must not build a nested native table")
+            // The reported hang took place in NSHostingView.accessibilityHitTest.
+            // Call that entry point at the window centre; the existing watchdog
+            // must fail the process if accessibility graph construction stalls.
+            let point = duplicateWindow.convertToScreen(NSRect(x: 395, y: 290, width: 1, height: 1)).origin
+            _ = duplicateHost.accessibilityHitTest(point)
+        }
+        try await captureContent(of: duplicateWindow, name: "library-duplicate-review-last-page")
+        duplicateWindow.close()
+        library.makeKeyAndOrderFront(nil)
+        try await settle()
+        print("PASS native duplicate-review layout and accessibility hit-test, first and last of \(duplicateIndex.pageCount) bounded pages")
+
+
         for mode in 0...2 {
             let expectedSelection = stores.map(\.selection)
             UserDefaults.standard.set(mode, forKey: "folio.libraryViewStyle")
