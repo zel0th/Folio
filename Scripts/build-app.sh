@@ -26,6 +26,9 @@ cp "$PROJECT_ROOT/Resources/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.
 /usr/libexec/PlistBuddy -c "Add DTSDKName string macosx$(xcrun --show-sdk-version)" "$APP_PATH/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add DTPlatformName string macosx' "$APP_PATH/Contents/Info.plist"
 
+THIRD_PARTY_SOURCE="$STAGING_ROOT/ThirdPartySources"
+"$PROJECT_ROOT/Scripts/embed-epubcheck.sh" "$APP_PATH/Contents/Resources/EPUBCheck" "$THIRD_PARTY_SOURCE"
+
 # Cloud-synced folders may attach FinderInfo to newly created .app directories.
 # Generated bundles have no user tags to preserve; signing must exclude this data.
 xattr -cr "$APP_PATH"
@@ -35,6 +38,7 @@ lipo "$APP_PATH/Contents/MacOS/Folio" -verify_arch arm64
 RELEASE_ROOT="$STAGING_ROOT/Folio-$VERSION"
 rm -rf "$RELEASE_ROOT"
 mkdir -p "$RELEASE_ROOT/Source"
+mv "$THIRD_PARTY_SOURCE" "$RELEASE_ROOT/ThirdPartySources"
 ditto --norsrc --noextattr --noqtn "$APP_PATH" "$RELEASE_ROOT/Folio.app"
 cp "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/LICENSE" "$RELEASE_ROOT/"
 for item in Package.swift .gitignore .github README.md LICENSE ReleaseNotes docs Sources Tests Scripts Resources; do

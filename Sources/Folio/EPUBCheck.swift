@@ -1,0 +1,196 @@
+import Foundation
+import Combine
+import Darwin
+
+/// The standard validator is independent of Folio's quick structural inspection.
+/// Never search PATH, run a system Java, or download executable code at runtime.
+struct EPUBCheckResult: Sendable {
+    struct Summary: Decodable, Sendable {
+        let checkerVersion: String
+        let nFatal: Int
+        let nError: Int
+        let nWarning: Int
+        let nUsage: Int
+    }
+    struct Message: Decodable, Sendable {
+        struct Location: Decodable, Sendable {
+            let path: String?
+            let line: Int?
+            let column: Int?
+        }
+        let ID: String
+        let severity: String
+        let message: String
+        let additionalLocations: Int?
+        let locations: [Location]?
+        let suggestion: String?
+    }
+    private struct Payload: Decodable { let checker: Summary; let messages: [Message] }
+    let summary: Summary
+    let messages: [Message]
+    let stamp: LibraryValidationStamp
+    let url: URL
+
+    static func decode(_ data: Data, exitStatus: Int32, stamp: LibraryValidationStamp, url: URL) throws -> Self {
+        let payload = try JSONDecoder().decode(Payload.self, from: data)
+        let summary = payload.checker
+        guard summary.checkerVersion == EPUBCheckRunner.version,
+              summary.nFatal >= 0, summary.nError >= 0, summary.nWarning >= 0, summary.nUsage >= 0,
+              summary.nFatal <= Int.max - summary.nError,
+              (exitStatus == 0 && summary.nFatal + summary.nError == 0) ||
+              (exitStatus == 1 && summary.nFatal + summary.nError > 0) else {
+            throw EPUBCheckFailure.invalidReport
+        }
+        return Self(summary: summary, messages: Array(payload.messages.prefix(500)), stamp: stamp, url: url)
+    }
+}
+
+enum EPUBCheckFailure: LocalizedError {
+    case missingTools, missingBook, fileChanged, sandboxUnavailable, timedOut, reportTooLarge, invalidReport, launchFailed
+    var errorDescription: String? {
+        switch self {
+        case .missingTools: return "Встроенный EPUBCheck отсутствует. Переустановите Folio."
+        case .missingBook: return "Файл книги недоступен."
+        case .fileChanged: return "Файл книги изменился во время проверки. Проверьте его снова."
+        case .sandboxUnavailable: return "Изолированная проверка EPUBCheck недоступна."
+        case .timedOut: return "EPUBCheck превысил время проверки."
+        case .reportTooLarge: return "Отчёт EPUBCheck превышает допустимый размер."
+        case .invalidReport: return "EPUBCheck не завершил проверку или вернул некорректный отчёт."
+        case .launchFailed: return "Не удалось запустить встроенный EPUBCheck."
+        }
+    }
+}
+
+struct EPUBCheckRunner {
+    static let version = "5.4.0"
+    static let maxReportBytes = 16 * 1024 * 1024
+    let resources: URL?
+    let timeLimit: TimeInterval
+    init(resources: URL? = Bundle.main.resourceURL, timeLimit: TimeInterval = 120) {
+        self.resources = resources
+        self.timeLimit = timeLimit
+    }
+
+    func check(_ url: URL, locale: String) async throws -> EPUBCheckResult {
+        try Task.checkCancellation()
+        guard let before = LibraryValidationStamp.read(url) else { throw EPUBCheckFailure.missingBook }
+        guard let resources else { throw EPUBCheckFailure.missingTools }
+        let root = resources.appendingPathComponent("EPUBCheck", isDirectory: true)
+        let binary = root.appendingPathComponent("bin/epubcheck")
+        let manager = FileManager.default
+        guard manager.isExecutableFile(atPath: binary.path) else {
+            throw EPUBCheckFailure.missingTools
+        }
+        let sandbox = "/usr/bin/sandbox-exec"
+        guard manager.isExecutableFile(atPath: sandbox) else { throw EPUBCheckFailure.sandboxUnavailable }
+        let temporary = manager.temporaryDirectory.appendingPathComponent("Folio-EPUBCheck-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: temporary) }
+        // Resolve /var -> /private/var for the kernel's sandbox path filters.
+        let scratch = temporary.resolvingSymlinksInPath()
+        let input = url.standardizedFileURL.path
+        let report = scratch.appendingPathComponent("report.json")
+        let log = scratch.appendingPathComponent("validator.log")
+        guard manager.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw EPUBCheckFailure.launchFailed
+        }
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: sandbox)
+        // Deny network and persistent writes. No fallback to an unrestricted validator.
+        // System/framework reads remain available for the native image and helper dylibs.
+        process.arguments = ["-D", "scratch=\(scratch.path)", "-p",
+                             "(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param \"scratch\")))",
+                             binary.path, "-Xmx512m", "-Djava.awt.headless=true",
+                             "-Djava.io.tmpdir=\(scratch.path)", "-Duser.home=\(scratch.path)",
+                             input, "--json", report.path, "--quiet",
+                             "--locale", locale, "--maxOfEachMessage", "25"]
+        // Never inherit JAVA_TOOL_OPTIONS, CLASSPATH, proxy or credentials.
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": scratch.path, "TMPDIR": scratch.path,
+                               "LANG": "en_US.UTF-8"]
+        process.currentDirectoryURL = scratch
+        process.standardOutput = output
+        process.standardError = output
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { throw EPUBCheckFailure.launchFailed }
+        // Process.run replaces sandbox-exec with the native checker. Terminate it on cancellation,
+        // time or output limit before deleting its private scratch directory.
+        defer {
+            if process.isRunning {
+                process.terminate()
+                usleep(150_000)
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                process.waitUntilExit()
+            }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeLimit
+        func oversized(_ file: URL) -> Bool {
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return size > Self.maxReportBytes
+        }
+        while process.isRunning {
+            try Task.checkCancellation()
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw EPUBCheckFailure.timedOut }
+            guard !oversized(report), !oversized(log) else { throw EPUBCheckFailure.reportTooLarge }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try Task.checkCancellation()
+        guard !oversized(report), !oversized(log) else { throw EPUBCheckFailure.reportTooLarge }
+        guard process.terminationReason == .exit, let bytes = try? Data(contentsOf: report), bytes.count <= Self.maxReportBytes else {
+            throw EPUBCheckFailure.invalidReport
+        }
+        guard before == LibraryValidationStamp.read(url) else { throw EPUBCheckFailure.fileChanged }
+        do { return try EPUBCheckResult.decode(bytes, exitStatus: process.terminationStatus, stamp: before, url: url) }
+        catch { throw EPUBCheckFailure.invalidReport }
+    }
+}
+
+@MainActor
+final class EPUBCheckModel: ObservableObject {
+    @Published private(set) var result: EPUBCheckResult?
+    @Published private(set) var isRunning = false
+    @Published private(set) var error: String?
+    @Published private(set) var needsRecheck = false
+    private var generation = UUID()
+    private var worker: Task<EPUBCheckResult, Error>?
+    private var completion: Task<Void, Never>?
+    private var selected: URL?
+    private let runner: EPUBCheckRunner
+    init(runner: EPUBCheckRunner = .init()) { self.runner = runner }
+
+    func select(_ url: URL) {
+        let url = url.standardizedFileURL
+        guard selected != url else { refresh(); return }
+        cancel(); selected = url; result = nil; error = nil; needsRecheck = false
+    }
+    func start(locale: String) {
+        guard !isRunning, let selected else { return }
+        cancel(); result = nil; error = nil; needsRecheck = false; isRunning = true
+        let generation = self.generation
+        let runner = self.runner
+        let work = Task.detached(priority: .userInitiated) { try await runner.check(selected, locale: locale) }
+        worker = work
+        completion = Task { [weak self] in
+            let outcome = await work.result
+            guard !Task.isCancelled, let self, self.generation == generation, self.selected == selected else { return }
+            self.isRunning = false; self.worker = nil; self.completion = nil
+            switch outcome {
+            case .success(let result):
+                guard LibraryValidationStamp.read(selected) == result.stamp else { self.needsRecheck = true; return }
+                self.result = result
+            case .failure(let error):
+                if !(error is CancellationError) { self.error = error.localizedDescription }
+            }
+        }
+    }
+    func refresh() {
+        guard let result, LibraryValidationStamp.read(result.url) != result.stamp else { return }
+        self.result = nil; needsRecheck = true
+    }
+    func cancel() {
+        generation = UUID(); worker?.cancel(); completion?.cancel()
+        worker = nil; completion = nil; isRunning = false
+    }
+    deinit { worker?.cancel(); completion?.cancel() }
+}

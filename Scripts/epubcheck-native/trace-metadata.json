@@ -1,0 +1,1926 @@
+{
+  "reflection": [
+    {
+      "type": "com.adobe.epubcheck.api.EPUBLocation",
+      "fields": [
+        {
+          "name": "column"
+        },
+        {
+          "name": "context"
+        },
+        {
+          "name": "line"
+        },
+        {
+          "name": "path"
+        },
+        {
+          "name": "url"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.api.LocalizableReport"
+    },
+    {
+      "type": "com.adobe.epubcheck.api.MasterReport",
+      "fields": [
+        {
+          "name": "customMessageFileName"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.api.Report"
+    },
+    {
+      "type": "com.adobe.epubcheck.messages.Severity"
+    },
+    {
+      "type": "com.adobe.epubcheck.reporting.CheckMessage",
+      "fields": [
+        {
+          "name": "ID"
+        },
+        {
+          "name": "additionalLocations"
+        },
+        {
+          "name": "locations"
+        },
+        {
+          "name": "message"
+        },
+        {
+          "name": "severity"
+        },
+        {
+          "name": "suggestion"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.reporting.CheckerMetadata",
+      "fields": [
+        {
+          "name": "checkDate"
+        },
+        {
+          "name": "checkerVersion"
+        },
+        {
+          "name": "elapsedTime"
+        },
+        {
+          "name": "filename"
+        },
+        {
+          "name": "nError"
+        },
+        {
+          "name": "nFatal"
+        },
+        {
+          "name": "nUsage"
+        },
+        {
+          "name": "nWarning"
+        },
+        {
+          "name": "path"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.reporting.CheckingReport",
+      "fields": [
+        {
+          "name": "checker"
+        },
+        {
+          "name": "items"
+        },
+        {
+          "name": "messages"
+        },
+        {
+          "name": "publication"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.reporting.ItemMetadata",
+      "fields": [
+        {
+          "name": "checkSum"
+        },
+        {
+          "name": "compressedSize"
+        },
+        {
+          "name": "compressionMethod"
+        },
+        {
+          "name": "fileName"
+        },
+        {
+          "name": "id"
+        },
+        {
+          "name": "isFixedFormat"
+        },
+        {
+          "name": "isLinear"
+        },
+        {
+          "name": "isScripted"
+        },
+        {
+          "name": "isSpineItem"
+        },
+        {
+          "name": "media_type"
+        },
+        {
+          "name": "referencedItems"
+        },
+        {
+          "name": "renditionLayout"
+        },
+        {
+          "name": "renditionOrientation"
+        },
+        {
+          "name": "renditionSpread"
+        },
+        {
+          "name": "spineIndex"
+        },
+        {
+          "name": "uncompressedSize"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.reporting.PublicationMetadata",
+      "fields": [
+        {
+          "name": "charsCount"
+        },
+        {
+          "name": "checkSum"
+        },
+        {
+          "name": "contributors"
+        },
+        {
+          "name": "creator"
+        },
+        {
+          "name": "date"
+        },
+        {
+          "name": "description"
+        },
+        {
+          "name": "ePubVersion"
+        },
+        {
+          "name": "embeddedFonts"
+        },
+        {
+          "name": "hasAudio"
+        },
+        {
+          "name": "hasEncryption"
+        },
+        {
+          "name": "hasFixedFormat"
+        },
+        {
+          "name": "hasSignatures"
+        },
+        {
+          "name": "hasVideo"
+        },
+        {
+          "name": "identifier"
+        },
+        {
+          "name": "isBackwardCompatible"
+        },
+        {
+          "name": "isScripted"
+        },
+        {
+          "name": "language"
+        },
+        {
+          "name": "nSpines"
+        },
+        {
+          "name": "publisher"
+        },
+        {
+          "name": "refFonts"
+        },
+        {
+          "name": "renditionLayout"
+        },
+        {
+          "name": "renditionOrientation"
+        },
+        {
+          "name": "renditionSpread"
+        },
+        {
+          "name": "rights"
+        },
+        {
+          "name": "subject"
+        },
+        {
+          "name": "title"
+        }
+      ]
+    },
+    {
+      "type": "com.adobe.epubcheck.util.JsonWriter$OptionalJsonSerializer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.fasterxml.jackson.databind.ext.Java7SupportImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.imageio.plugins.jpeg.JPEGImageReader",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "acceptPixels",
+          "parameterTypes": [
+            "int",
+            "boolean"
+          ]
+        },
+        {
+          "name": "passComplete",
+          "parameterTypes": []
+        },
+        {
+          "name": "passStarted",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "pushBack",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "readInputData",
+          "parameterTypes": [
+            "byte[]",
+            "int",
+            "int"
+          ]
+        },
+        {
+          "name": "setImageData",
+          "parameterTypes": [
+            "int",
+            "int",
+            "int",
+            "int",
+            "int",
+            "byte[]"
+          ]
+        },
+        {
+          "name": "skipInputBytes",
+          "parameterTypes": [
+            "long"
+          ]
+        },
+        {
+          "name": "skipPastImage",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "warningOccurred",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "warningWithMessage",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.datatype.xsd.DatatypeLibraryFactoryImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.datatype.xsd.regex.java.RegexEngineImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.validate.auto.SchemaReaderLoaderSchemaReceiverFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.validate.mns.MnsSchemaReceiverFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.validate.nrl.NrlSchemaReceiverFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.validate.nvdl.NvdlSchemaReceiverFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.validate.picl.PiclSchemaReceiverFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.thaiopensource.validate.rng.SAXSchemaReceiverFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.twelvemonkeys.imageio.color.ProfileDeferralActivator$Spi"
+    },
+    {
+      "type": "com.twelvemonkeys.imageio.plugins.jpeg.JPEGImageReaderSpi"
+    },
+    {
+      "type": "com.twelvemonkeys.imageio.plugins.jpeg.JPEGImageWriterSpi"
+    },
+    {
+      "type": "com.twelvemonkeys.imageio.stream.BufferedFileImageInputStreamSpi"
+    },
+    {
+      "type": "com.twelvemonkeys.imageio.stream.BufferedInputStreamImageInputStreamSpi"
+    },
+    {
+      "type": "com.twelvemonkeys.imageio.stream.BufferedRAFImageInputStreamSpi"
+    },
+    {
+      "type": "io.mola.galimatias.URL",
+      "methods": [
+        {
+          "name": "isHierarchical",
+          "parameterTypes": []
+        },
+        {
+          "name": "isOpaque",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.awt.GraphicsEnvironment",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "isHeadless",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.awt.image.ColorConvertOp"
+    },
+    {
+      "type": "java.io.Serializable"
+    },
+    {
+      "type": "java.lang.Boolean",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "getBoolean",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Comparable"
+    },
+    {
+      "type": "java.lang.Object[]"
+    },
+    {
+      "type": "java.lang.System",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "load",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.security.MessageDigestSpi"
+    },
+    {
+      "type": "java.security.interfaces.RSAPrivateKey"
+    },
+    {
+      "type": "java.security.interfaces.RSAPublicKey"
+    },
+    {
+      "type": "javax.imageio.plugins.jpeg.JPEGHuffmanTable",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "lengths"
+        },
+        {
+          "name": "values"
+        }
+      ]
+    },
+    {
+      "type": "javax.imageio.plugins.jpeg.JPEGQTable",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "qTable"
+        }
+      ]
+    },
+    {
+      "type": "javax.imageio.spi.ImageReaderSpi"
+    },
+    {
+      "type": "javax.imageio.spi.ImageReaderWriterSpi",
+      "methods": [
+        {
+          "name": "getFileSuffixes",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "javax.imageio.spi.ImageWriterSpi"
+    },
+    {
+      "type": "net.sf.saxon.Configuration",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.TransformerFactoryImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.BooleanFn",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Concat",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.ConstantFunction$False",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.ConstantFunction$True",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Contains",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.ContextItemAccessorFunction",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.ContextItemAccessorFunction$StringAccessor",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Count",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Current",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.DistinctValues",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Empty",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Exists",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.FunctionAvailable",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.KeyFn",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.LocalName_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.LowerCase",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Matches",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Name_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.NormalizeSpace_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.NotFn",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Number_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.PositionAndLast$Last",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.PositionAndLast$Position",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.RegexFunctionSansFlags",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Replace",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.ResolveURI",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Reverse",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.StartsWith",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.StringJoin",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.StringLength_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.String_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Substring",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.SubstringAfter",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.SubstringBefore",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Tokenize_1",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.sf.saxon.functions.Tokenize_3",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.xerces.impl.dv.dtd.DTDDVFactoryImpl",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.xerces.jaxp.SAXParserFactoryImpl"
+    },
+    {
+      "type": "org.apache.xerces.parsers.XIncludeAwareParserConfiguration",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.idpf.epubcheck.util.saxon.SaxonSchemaReaderFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.w3c.dom.Document"
+    },
+    {
+      "type": "org.xmlresolver.loaders.XmlLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "org.xmlresolver.ResolverConfiguration"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.java2d.Disposer",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "addRecord",
+          "parameterTypes": [
+            "java.lang.Object",
+            "long",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.net.www.protocol.jar.Handler",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.NativePRNG",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.security.SecureRandomParameters"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.SHA",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.SHA2$SHA256",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.X509Factory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.rsa.RSAKeyFactory$Legacy",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.rsa.RSASignature$SHA256withRSA",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.AuthorityInfoAccessExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.AuthorityKeyIdentifierExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.BasicConstraintsExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.CRLDistributionPointsExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.CertificatePoliciesExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.ExtendedKeyUsageExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.KeyUsageExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.SubjectKeyIdentifierExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData"
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData_en"
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData_en_US"
+    },
+    {
+      "type": "sun.util.resources.cldr.CalendarData"
+    }
+  ],
+  "resources": [
+    {
+      "glob": "META-INF/services/com.thaiopensource.datatype.xsd.regex.RegexEngine"
+    },
+    {
+      "glob": "META-INF/services/com.thaiopensource.validate.SchemaReaderFactory"
+    },
+    {
+      "glob": "META-INF/services/com.thaiopensource.validate.auto.SchemaReceiverFactory"
+    },
+    {
+      "glob": "META-INF/services/java.time.zone.ZoneRulesProvider"
+    },
+    {
+      "glob": "META-INF/services/javax.imageio.spi.ImageInputStreamSpi"
+    },
+    {
+      "glob": "META-INF/services/javax.imageio.spi.ImageOutputStreamSpi"
+    },
+    {
+      "glob": "META-INF/services/javax.imageio.spi.ImageReaderSpi"
+    },
+    {
+      "glob": "META-INF/services/javax.imageio.spi.ImageTranscoderSpi"
+    },
+    {
+      "glob": "META-INF/services/javax.imageio.spi.ImageWriterSpi"
+    },
+    {
+      "glob": "META-INF/services/javax.xml.parsers.SAXParserFactory"
+    },
+    {
+      "glob": "META-INF/services/javax.xml.transform.TransformerFactory"
+    },
+    {
+      "glob": "META-INF/services/org.apache.xerces.xni.parser.XMLParserConfiguration"
+    },
+    {
+      "glob": "META-INF/services/org.relaxng.datatype.DatatypeLibraryFactory"
+    },
+    {
+      "glob": "com/adobe/epubcheck/api/project.properties"
+    },
+    {
+      "glob": "com/adobe/epubcheck/messages/MessageBundle.properties"
+    },
+    {
+      "glob": "com/adobe/epubcheck/messages/MessageBundle_en.properties"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/dtd/xhtml11-ent.dtd"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/container.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/content-xhtml.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/content.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/dtbook-2005-2.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/encryption.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/ncx.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/opf.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/opf12.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/opf20.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/ops/ops-switch.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/ops20-svg.nvdl"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/ops20.nvdl"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/ops20.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/signatures.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-animation.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-animevents-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-basic-clip.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-basic-filter.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-basic-font.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-basic-graphics-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-basic-structure.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-basic-text.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-clip.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-conditional.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-container-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-core-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-cursor.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-datatypes.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-docevents-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-extensibility.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-extresources-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-filter.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-font.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-gradient.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-graphevents-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-graphics-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-hyperlink.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-image.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-marker.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-mask.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-opacity-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-paint-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-pattern.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-profile.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-script.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-shape.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-structure.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-style.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-text.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-view.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-viewport-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg/svg-xlink-attrib.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/svg11.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xenc-schema.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/applet.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/attribs.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/base.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/basic-table.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/bdo.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/csismap.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/datatypes.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/edit.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/hypertext.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/iframe.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/image.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/inlstyle.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/link.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/list.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/meta.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/object.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/param.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/pres.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/script.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/ssismap.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/struct.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/style.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/table.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/target.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xhtml/text.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/rng/xmldsig-core-schema.rng"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/sch/id-unique.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/sch/ncx.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/sch/opf.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/20/sch/xhtml.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/collection-do-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/collection-manifest-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/datanav/datanav-xhtml.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/dict/dict-collection.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/dict/dict-opf.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/dict/dict-xhtml.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/dict/search-key-map.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/edupub/edu-ocf-metadata.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/edupub/edu-opf.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/edupub/edu-semantics.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/edupub/edu-structure.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-nav-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-nav-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-svg-30-informative.nvdl"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-svg-30-informative.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-svg-30.nvdl"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-svg-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-svg-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-xhtml-30.nvdl"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-xhtml-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/epub-xhtml-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/idx/idx-collection.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/idx/idx-xhtml-index.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/idx/idx-xhtml.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/media-overlay-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/media-overlay-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/datatypes.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-mathml3-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-prefix-attr.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-shared-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-ssml-attrs.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-svg-forgiving-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-svg-strict-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-switch.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-trigger.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-type-attr.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-xhtml-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-xhtml-integration.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/epub-xhtml-svg-mathml.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/applications.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/aria.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/block.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/common.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/core-scripting.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/data.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/embed.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/form-datatypes.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/media.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/meta.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/microdata.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/phrase.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/rdfa.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/revision.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/ruby.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/sectional.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/structural.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/tables.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/web-components.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/web-forms.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/html5/web-forms2.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/its2/its20-html5-types.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/its2/its20-html5.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/mathml/mathml3-common.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/mathml/mathml3-content.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/mathml/mathml3-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/mathml/mathml3-presentation.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/mathml/mathml3-strict-content.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/Lenient-Encryption11-ghc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/Lenient-Signature11-properties-exclusiveC14N.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/exc-c14n.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/security_any.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xenc-allowAnyForeign.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xenc-schema-11.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xenc-schema.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xenc11-allowAnyForeign.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmldsig-allowAnyForeign.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmldsig-core-schema.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmldsig-filter2.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmldsig-properties-schema.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmldsig11-allowAnyForeign.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmldsig11-schema.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmlsec-ghc-allowAnyForeign.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/security/xmlsec-ghc-schema.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/inkscape.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-animation.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-animevents-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-basic-clip.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-basic-filter.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-basic-font.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-basic-graphics-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-basic-structure.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-basic-text.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-clip.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-conditional.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-container-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-core-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-cursor.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-datatypes.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-docevents-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-extensibility.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-extresources-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-filter.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-font.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-gradient.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-graphevents-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-graphics-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-hyperlink.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-image.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-marker.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-mask.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-opacity-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-paint-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-pattern.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-profile.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-script.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-shape.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-structure.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-style.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-text.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-view.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-viewport-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg-xlink-attrib.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/mod/svg11/svg11-inc.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/multiple-renditions/container.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/multiple-renditions/container.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/multiple-renditions/mapping.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/multiple-renditions/mapping.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/ocf-container-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/ocf-encryption-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/ocf-encryption-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/ocf-metadata-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/ocf-metadata-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/ocf-signatures-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/package-30.rnc"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/package-30.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/previews/preview-collection.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/schema/30/previews/preview-pub-opf.sch"
+    },
+    {
+      "glob": "com/adobe/epubcheck/util/messages.properties"
+    },
+    {
+      "glob": "com/adobe/epubcheck/util/messages_en.properties"
+    },
+    {
+      "glob": "com/ibm/icu/ICUConfig.properties"
+    },
+    {
+      "glob": "com/ibm/icu/impl/data/icudata/nfc.nrm"
+    },
+    {
+      "glob": "com/ibm/icu/impl/data/icudata/pnames.icu"
+    },
+    {
+      "glob": "com/ibm/icu/impl/data/icudata/ucase.icu"
+    },
+    {
+      "glob": "com/ibm/icu/impl/data/icudata/uprops.icu"
+    },
+    {
+      "glob": "com/ibm/icu/impl/data/icudata/uts46.nrm"
+    },
+    {
+      "glob": "com/thaiopensource/datatype/xsd/resources/Messages.properties"
+    },
+    {
+      "glob": "com/thaiopensource/datatype/xsd/resources/Messages_en.properties"
+    },
+    {
+      "glob": "com/thaiopensource/relaxng/pattern/resources/Messages.properties"
+    },
+    {
+      "glob": "com/thaiopensource/relaxng/pattern/resources/Messages_en.properties"
+    },
+    {
+      "glob": "com/thaiopensource/validate/nvdl/resources/nvdl.rng"
+    },
+    {
+      "glob": "com/thaiopensource/validate/schematron/resources/Messages.properties"
+    },
+    {
+      "glob": "com/thaiopensource/validate/schematron/resources/Messages_en.properties"
+    },
+    {
+      "glob": "com/thaiopensource/validate/schematron/resources/iso-schematron.rnc"
+    },
+    {
+      "glob": "com/thaiopensource/validate/schematron/resources/iso-schematron.xsl"
+    },
+    {
+      "glob": "com/thaiopensource/validate/schematron/resources/schematron.rnc"
+    },
+    {
+      "glob": "com/thaiopensource/validate/schematron/resources/schematron.xsl"
+    },
+    {
+      "glob": "net/sf/saxon/data/casevariants.xml"
+    },
+    {
+      "glob": "net/sf/saxon/data/categories.xml"
+    },
+    {
+      "glob": "org/idpf/epubcheck/util/css/messages.properties"
+    },
+    {
+      "glob": "org/idpf/epubcheck/util/css/messages_en.properties"
+    },
+    {
+      "glob": "org/xmlresolver/catalog.xml"
+    },
+    {
+      "glob": "xmlresolver.properties"
+    },
+    {
+      "module": "java.base",
+      "glob": "jdk/internal/icu/impl/data/icudt76b/nfkc.nrm"
+    },
+    {
+      "module": "java.desktop",
+      "glob": "sun/awt/resources/awt_en.properties"
+    },
+    {
+      "bundle": "com.adobe.epubcheck.messages.MessageBundle"
+    },
+    {
+      "bundle": "com.adobe.epubcheck.util.messages"
+    },
+    {
+      "bundle": "com.thaiopensource.datatype.xsd.resources.Messages"
+    },
+    {
+      "bundle": "com.thaiopensource.relaxng.pattern.resources.Messages"
+    },
+    {
+      "bundle": "com.thaiopensource.validate.schematron.resources.Messages"
+    },
+    {
+      "bundle": "org.idpf.epubcheck.util.css.messages"
+    },
+    {
+      "bundle": "sun.awt.resources.awt"
+    }
+  ]
+}

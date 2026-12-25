@@ -6,6 +6,7 @@ import FolioCore
 struct LibraryValidationView: View {
     let bookURL: URL
     @StateObject private var model = LibraryValidationModel()
+    @StateObject private var standard = EPUBCheckModel()
     @State private var severityFilter: Filter = .all
 
     private enum Filter: Hashable { case all, errors, warnings, limitations }
@@ -19,7 +20,7 @@ struct LibraryValidationView: View {
             }
             HStack {
                 Button(L("Проверить")) { severityFilter = .all; model.validate() }
-                    .disabled(model.isValidating)
+                    .disabled(model.isValidating || standard.isRunning)
                     .accessibilityIdentifier("library-validate-book")
                 if model.isValidating {
                     Button(L("Отменить")) { model.cancel() }
@@ -68,22 +69,108 @@ struct LibraryValidationView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text(L("Это встроенная проверка целостности, а не сертификация EPUBCheck."))
                 .font(.caption2).foregroundStyle(.secondary)
-            Text(L("Для полной проверки стандарта используйте EPUBCheck отдельно. Folio не запускает и не устанавливает его автоматически."))
-                .font(.caption2).foregroundStyle(.secondary)
-            Link("EPUBCheck", destination: URL(string: "https://github.com/w3c/epubcheck")!)
+            Divider()
+            standardValidation
+            Link("EPUBCheck \(EPUBCheckRunner.version)", destination: URL(string: "https://github.com/w3c/epubcheck")!)
                 .font(.caption2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: bookURL) {
             model.selectBook(bookURL)
+            standard.select(bookURL)
             severityFilter = .all
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) }
                 catch { break }
                 model.refreshFileState()
+                standard.refresh()
             }
         }
-        .onDisappear { model.cancel() }
+        .onDisappear { model.cancel(); standard.cancel() }
+    }
+
+
+    private var standardValidation: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("EPUBCheck \(EPUBCheckRunner.version)", systemImage: "checkmark.seal").font(.headline)
+            HStack {
+                Button(L("Полная проверка EPUB")) { standard.start(locale: FolioLocalization.currentLanguage) }
+                    .disabled(model.isValidating || standard.isRunning)
+                    .accessibilityIdentifier("library-epubcheck")
+                if standard.isRunning {
+                    ProgressView().controlSize(.small)
+                    Button(L("Отменить")) { standard.cancel() }
+                } else if standard.result != nil {
+                    Button(L("Скопировать отчёт")) { copyStandard() }.buttonStyle(.borderless)
+                }
+            }
+            Text(L("Нативный EPUBCheck входит в приложение. Отдельная Java не нужна; проверка локальная, без сети."))
+                .font(.caption2).foregroundStyle(.secondary)
+            if standard.isRunning {
+                Text(L("Проверка книги…")).font(.caption).foregroundStyle(.secondary)
+            } else if let result = standard.result {
+                let summary = result.summary
+                let clean = summary.nFatal == 0 && summary.nError == 0 && summary.nWarning == 0
+                Label(clean ? L("Проблем не обнаружено") : L("EPUBCheck: обнаружены замечания"),
+                      systemImage: clean ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(clean ? Color.green : Color.orange)
+                    .accessibilityIdentifier("library-epubcheck-summary")
+                Text(LFormat("Критических: %d · Ошибок: %d · Предупреждений: %d",
+                             summary.nFatal, summary.nError, summary.nWarning))
+                    .font(.caption).foregroundStyle(.secondary)
+                if !result.messages.isEmpty {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(result.messages.prefix(100).enumerated()), id: \.offset) { _, item in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("\(item.severity) · \(item.ID)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(item.severity == "WARNING" ? Color.orange : (item.severity == "FATAL" || item.severity == "ERROR" ? Color.red : Color.secondary))
+                                    Text(item.message).font(.caption).textSelection(.enabled)
+                                    ForEach(Array((item.locations ?? []).prefix(3).enumerated()), id: \.offset) { _, location in
+                                        Text(locationText(location)).font(.caption2.monospaced()).textSelection(.enabled)
+                                    }
+                                    if let suggestion = item.suggestion { Text(suggestion).font(.caption2) }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }.frame(maxHeight: 260)
+                    if result.messages.count > 100 {
+                        Text(LFormat("Показано первых %d сообщений.", 100)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Text(L("Язык замечаний зависит от переводов EPUBCheck; число строк отчёта ограничено."))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            } else if let error = standard.error {
+                Text(L(error)).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            } else if standard.needsRecheck {
+                Text(L("Файл изменён. Повторите проверку.")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func locationText(_ location: EPUBCheckResult.Message.Location) -> String {
+        var text = location.path ?? ""
+        if let line = location.line, line > 0 { text += ":\(line)" }
+        if let column = location.column, column > 0 { text += ":\(column)" }
+        return text
+    }
+
+    private func copyStandard() {
+        standard.refresh()
+        guard let report = standard.result else { return }
+        let summary = report.summary
+        var lines = ["EPUBCheck \(summary.checkerVersion)",
+                     LFormat("Критических: %d · Ошибок: %d · Предупреждений: %d", summary.nFatal, summary.nError, summary.nWarning)]
+        for item in report.messages {
+            lines += ["", "\(item.severity) · \(item.ID)", item.message]
+            lines += (item.locations ?? []).prefix(25).map(locationText)
+            if let suggestion = item.suggestion { lines.append(suggestion) }
+        }
+        lines.append(L("Язык замечаний зависит от переводов EPUBCheck; число строк отчёта ограничено."))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
     }
 
     private func includes(_ issue: EPUBDiagnostic) -> Bool {
