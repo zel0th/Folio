@@ -46,17 +46,39 @@ private struct EPUBCheckRegression {
         do { _ = try await work.value; fatalError("Cancelled validator published success") }
         catch is CancellationError { checks += 1 }
 
-        let model = EPUBCheckModel(runner: runner)
-        model.select(valid)
-        model.start(locale: "en")
-        expect(model.isRunning && model.result == nil, "explicit progress")
-        model.select(invalid)
-        model.start(locale: "en")
-        for _ in 0..<1500 {
-            if !model.isRunning { break }
-            try await Task.sleep(nanoseconds: 100_000_000)
+        func settle(_ model: EPUBCheckModel) async throws {
+            for _ in 0..<1500 {
+                if !model.isRunning { break }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
         }
-        expect(!model.isRunning && model.result?.url == invalid, "only selected saved book receives report")
+        let model = EPUBCheckModel(runner: runner)
+        // The user can press the button before the view's selection task runs.
+        model.start(for: valid, locale: "en")
+        expect(model.isRunning && model.result == nil, "explicit progress without prior selection")
+        try await settle(model)
+        expect(!model.isRunning && model.result?.url == valid && model.lastCheckedAt != nil, "first check completed")
+        let first = model.lastCheckedAt!
+        model.start(for: valid, locale: "ru")
+        expect(model.isRunning && model.result == nil && model.lastCheckedAt == nil, "same book starts again")
+        try await settle(model)
+        expect(!model.isRunning && model.result?.url == valid && model.lastCheckedAt.map { $0 > first } == true, "repeat publishes new timestamp")
+        let second = model.lastCheckedAt!
+        model.start(for: valid, locale: "en")
+        expect(model.isRunning, "third click starts")
+        model.start(for: invalid, locale: "en")
+        try await settle(model)
+        expect(!model.isRunning && model.result?.url == invalid && model.lastCheckedAt.map { $0 > second } == true, "only new selected book receives report")
+        // A fresh instance, as on restart/reopen, must not depend on old view state.
+        let reopened = EPUBCheckModel(runner: runner)
+        reopened.start(for: invalid, locale: "ru")
+        expect(reopened.isRunning, "fresh instance starts directly from book URL")
+        try await settle(reopened)
+        expect(reopened.result?.url == invalid && reopened.lastCheckedAt != nil, "fresh instance publishes report")
+        reopened.start(for: invalid, locale: "en")
+        expect(reopened.isRunning && reopened.result == nil, "reopen repeat starts")
+        try await settle(reopened)
+        expect(reopened.result?.url == invalid && reopened.lastCheckedAt != nil, "reopen repeat completes")
         try Data("changed bytes".utf8).write(to: invalid)
         model.refresh()
         expect(model.result == nil && model.needsRecheck, "modified book invalidates EPUBCheck result")

@@ -181,6 +181,7 @@ final class EPUBCheckModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var error: String?
     @Published private(set) var needsRecheck = false
+    @Published private(set) var lastCheckedAt: Date?
     private var generation = UUID()
     private var worker: Task<EPUBCheckResult, Error>?
     private var completion: Task<Void, Never>?
@@ -191,11 +192,15 @@ final class EPUBCheckModel: ObservableObject {
     func select(_ url: URL) {
         let url = url.standardizedFileURL
         guard selected != url else { refresh(); return }
-        cancel(); selected = url; result = nil; error = nil; needsRecheck = false
+        cancel(); selected = url; result = nil; error = nil; needsRecheck = false; lastCheckedAt = nil
     }
-    func start(locale: String) {
+    /// The UI passes the book on every click, independently of its asynchronous
+    /// selection/refresh task. Never silently do nothing because that task has
+    /// not run (or has been cancelled during a view rebuild).
+    func start(for url: URL, locale: String) {
+        select(url)
         guard !isRunning, let selected else { return }
-        cancel(); result = nil; error = nil; needsRecheck = false; isRunning = true
+        cancel(); result = nil; error = nil; needsRecheck = false; lastCheckedAt = nil; isRunning = true
         let generation = self.generation
         let runner = self.runner
         let work = Task.detached(priority: .userInitiated) { try await runner.check(selected, locale: locale) }
@@ -207,7 +212,7 @@ final class EPUBCheckModel: ObservableObject {
             switch outcome {
             case .success(let result):
                 guard LibraryValidationStamp.read(selected) == result.stamp else { self.needsRecheck = true; return }
-                self.result = result
+                self.result = result; self.lastCheckedAt = Date()
             case .failure(let error):
                 if !(error is CancellationError) { self.error = error.localizedDescription }
             }
@@ -215,7 +220,7 @@ final class EPUBCheckModel: ObservableObject {
     }
     func refresh() {
         guard let result, LibraryValidationStamp.read(result.url) != result.stamp else { return }
-        self.result = nil; needsRecheck = true
+        self.result = nil; lastCheckedAt = nil; needsRecheck = true
     }
     func cancel() {
         generation = UUID(); worker?.cancel(); completion?.cancel()

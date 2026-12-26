@@ -3,11 +3,18 @@ import AppKit
 import FolioCore
 
 /// Validation belongs to the selected saved EPUB, not to an editor tab.
+@MainActor
 struct LibraryValidationView: View {
     let bookURL: URL
     @StateObject private var model = LibraryValidationModel()
-    @StateObject private var standard = EPUBCheckModel()
+    @StateObject private var standard: EPUBCheckModel
     @State private var severityFilter: Filter = .all
+    @State private var standardPage = 0
+
+    init(bookURL: URL, standard: EPUBCheckModel? = nil) {
+        self.bookURL = bookURL
+        _standard = StateObject(wrappedValue: standard ?? EPUBCheckModel())
+    }
 
     private enum Filter: Hashable { case all, errors, warnings, limitations }
 
@@ -79,6 +86,7 @@ struct LibraryValidationView: View {
             model.selectBook(bookURL)
             standard.select(bookURL)
             severityFilter = .all
+            standardPage = 0
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) }
                 catch { break }
@@ -94,9 +102,14 @@ struct LibraryValidationView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("EPUBCheck \(EPUBCheckRunner.version)", systemImage: "checkmark.seal").font(.headline)
             HStack {
-                Button(L("Полная проверка EPUB")) { standard.start(locale: FolioLocalization.currentLanguage) }
-                    .disabled(model.isValidating || standard.isRunning)
-                    .accessibilityIdentifier("library-epubcheck")
+                EPUBCheckActionButton(
+                    title: L("Полная проверка EPUB"),
+                    enabled: !model.isValidating && !standard.isRunning
+                ) {
+                    standardPage = 0
+                    standard.start(for: bookURL, locale: FolioLocalization.currentLanguage)
+                }
+                .fixedSize()
                 if standard.isRunning {
                     ProgressView().controlSize(.small)
                     Button(L("Отменить")) { standard.cancel() }
@@ -118,10 +131,29 @@ struct LibraryValidationView: View {
                 Text(LFormat("Критических: %d · Ошибок: %d · Предупреждений: %d",
                              summary.nFatal, summary.nError, summary.nWarning))
                     .font(.caption).foregroundStyle(.secondary)
+                if let checkedAt = standard.lastCheckedAt {
+                    Text(LFormat("Проверено: %@", checkedAt.formatted(date: .omitted, time: .standard)))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("library-epubcheck-checked-at")
+                }
                 if !result.messages.isEmpty {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(result.messages.prefix(100).enumerated()), id: \.offset) { _, item in
+                    // The inspector itself already scrolls. A nested SwiftUI
+                    // ScrollView and hundreds of selectable AX elements can
+                    // steal mouse events or stall hit testing after a report.
+                    let messages = Array(result.messages.prefix(100))
+                    let pageSize = 12
+                    let pageCount = (messages.count + pageSize - 1) / pageSize
+                    let page = min(standardPage, pageCount - 1)
+                    let offset = page * pageSize
+                    HStack {
+                        Button { standardPage = max(0, page - 1) } label: { Image(systemName: "chevron.left") }
+                            .disabled(page == 0).help(L("Предыдущая страница"))
+                        Text(LFormat("Страница %d из %d", page + 1, pageCount)).font(.caption)
+                        Button { standardPage = min(pageCount - 1, page + 1) } label: { Image(systemName: "chevron.right") }
+                            .disabled(page + 1 == pageCount).help(L("Следующая страница"))
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(messages.dropFirst(offset).prefix(pageSize).enumerated()), id: \.offset) { _, item in
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("\(item.severity) · \(item.ID)")
                                         .font(.caption.weight(.semibold))
@@ -133,9 +165,8 @@ struct LibraryValidationView: View {
                                     if let suggestion = item.suggestion { Text(suggestion).font(.caption2) }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            }
                         }
-                    }.frame(maxHeight: 260)
+                    }
                     if result.messages.count > 100 {
                         Text(LFormat("Показано первых %d сообщений.", 100)).font(.caption2).foregroundStyle(.secondary)
                     }
@@ -256,5 +287,37 @@ struct LibraryValidationView: View {
         lines.append(L("Это встроенная проверка целостности, а не сертификация EPUBCheck."))
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+    }
+}
+
+
+/// Native action control inside the scrolling inspector. The coordinator's
+/// closure is refreshed on every update so a recycled view always checks its
+/// current book, and the same control can be activated repeatedly.
+@MainActor
+private struct EPUBCheckActionButton: NSViewRepresentable {
+    let title: String
+    let enabled: Bool
+    let action: () -> Void
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func invoke(_ sender: NSButton) { action() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.invoke(_:)))
+        button.bezelStyle = .rounded
+        button.setAccessibilityIdentifier("library-epubcheck")
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        button.title = title
+        button.isEnabled = enabled
     }
 }
