@@ -1,16 +1,16 @@
 # Folio
 
-**Текущая проверенная предварительная версия / Current verified preview: 0.4.7** · Apple Silicon · macOS 14+
+**Текущая проверенная предварительная версия / Current verified preview: 0.4.8 (build 14)** · Apple Silicon · macOS 14+
 
-[Скачать / Download release v0.4.7](https://github.com/zel0th/Folio/releases/tag/v0.4.7) · [Исходники этой сборки / Exact release source](https://github.com/zel0th/Folio/tree/d88a52978b7f3986783237383ab74a1f421fdc50)
+[Скачать / Download release v0.4.8](https://github.com/zel0th/Folio/releases/tag/v0.4.8) · [Исходники этой сборки / Exact release source](https://github.com/zel0th/Folio/tree/71140164efb45b6a39c4b8c5d226824d27a0c191)
 
 Библиотека, читалка и редактор EPUB 2/3: полнотекстовый поиск, сохранение позиции чтения, быстрый просмотр дубликатов, экспорт Markdown и встроенный нативный EPUBCheck 5.4.0 без отдельной Java/JRE.
 
 Native EPUB 2/3 library, reader and editor with full-text search, reading-position persistence, paged duplicate review, Markdown export and bundled native EPUBCheck 5.4.0 (no separate Java/JRE).
 
-В 0.4.7 исправлена повторная полная проверка: нативная кнопка, отметка времени результата и страницы отчёта. / 0.4.7 fixes repeated full validation with a native action, completion timestamp and paged diagnostics.
+В 0.4.8 (сборка 14) состояние проверки принадлежит окну библиотеки; кнопка закреплена внизу инспектора, доступны прогресс и отмена. Время выполнения и завершения процесса EPUBCheck ограничено. / 0.4.8 (build 14) moves validation state to the library window, fixes the action in the inspector footer, and bounds the validator process and its termination.
 
-[Проверено на macOS 26 и 27 / Native CI](https://github.com/zel0th/Folio/actions/runs/51932213405): на каждой системе 471/471 совпадающий отчёт EPUBCheck, 21 проверка интеграции, восемь нативных нажатий за два запуска тестового окна и четыре запуска приложения на тестовых EPUB. / On each OS: 471/471 matching reports, 21 integration checks, eight native button actions across two test-process launches and four application launches with synthetic EPUBs.
+[Проверено на macOS 26 и 27 / Native CI](https://github.com/zel0th/Folio/actions/runs/51956198399): на каждой системе 471/471 совпадающий отчёт EPUBCheck, 38 проверок интеграции, 12 нативных нажатий за два запуска тестового окна и четыре запуска приложения на тестовых EPUB. / On each OS: 471/471 matching reports, 38 integration checks, 12 native button actions across two test-process launches and four application launches with synthetic EPUBs.
 
 Распакуйте архив (или откройте DMG, если он предусмотрен выпуском) и перенесите `Folio.app` в «Программы». Сборка подписана ad hoc, без нотариализации Apple. / Unpack the archive (or open the DMG if supplied) and move the application to Applications. Ad-hoc signed, not Apple-notarized.
 
