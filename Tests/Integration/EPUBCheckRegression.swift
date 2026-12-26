@@ -22,10 +22,12 @@ private struct EPUBCheckRegression {
             checks += 1
             if try !condition() { fatalError("FAIL EPUBCheck: \(message)") }
         }
+        FileHandle.standardError.write(Data("START EPUBCheck regression: valid Russian-locale fixture\n".utf8))
         let good = try await runner.check(valid, locale: "ru")
         expect(good.summary.checkerVersion == "5.4.0", "exact bundled version")
         expect(good.summary.nFatal == 0 && good.summary.nError == 0, "valid EPUB passes standard validator")
         try expect(Data(contentsOf: valid) == before, "valid file unchanged")
+        FileHandle.standardError.write(Data("START EPUBCheck regression: corrupt English-locale fixture\n".utf8))
         let bad = try await runner.check(invalid, locale: "en")
         expect(bad.summary.nError + bad.summary.nFatal > 0 && !bad.messages.isEmpty, "corrupt ZIP yields actual validator errors, not success or generic failure")
         expect(bad.messages.contains { $0.ID == "PKG-003" || $0.ID == "PKG-008" }, "standard diagnostic code")

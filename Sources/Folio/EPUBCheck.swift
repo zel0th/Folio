@@ -137,12 +137,33 @@ struct EPUBCheckRunner {
         }
         try Task.checkCancellation()
         guard !oversized(report), !oversized(log) else { throw EPUBCheckFailure.reportTooLarge }
+        #if FOLIO_EPUBCHECK_TESTS
+        // This diagnostic is compiled only in the synthetic CI regression executable.
+        func logTestFailure(_ stage: String) {
+            let present = manager.fileExists(atPath: report.path)
+            let reportSize = (try? report.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+            let detail = (try? FileHandle(forReadingFrom: log)).flatMap { handle -> String? in
+                defer { try? handle.close() }
+                guard let data = try? handle.read(upToCount: 4096) else { return nil }
+                return String(decoding: data, as: UTF8.self)
+            } ?? ""
+            FileHandle.standardError.write(Data("EPUBCheck CI diagnostic: \(stage); reason=\(process.terminationReason.rawValue); status=\(process.terminationStatus); reportPresent=\(present); reportBytes=\(reportSize); locale=\(locale); log=\(detail)\n".utf8))
+        }
+        #endif
         guard process.terminationReason == .exit, let bytes = try? Data(contentsOf: report), bytes.count <= Self.maxReportBytes else {
+            #if FOLIO_EPUBCHECK_TESTS
+            logTestFailure("missing or unreadable report")
+            #endif
             throw EPUBCheckFailure.invalidReport
         }
         guard before == LibraryValidationStamp.read(url) else { throw EPUBCheckFailure.fileChanged }
         do { return try EPUBCheckResult.decode(bytes, exitStatus: process.terminationStatus, stamp: before, url: url) }
-        catch { throw EPUBCheckFailure.invalidReport }
+        catch {
+            #if FOLIO_EPUBCHECK_TESTS
+            logTestFailure("JSON decoding or status validation: \(error)")
+            #endif
+            throw EPUBCheckFailure.invalidReport
+        }
     }
 }
 
