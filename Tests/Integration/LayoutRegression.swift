@@ -16,8 +16,10 @@ private struct LayoutRegressionApp: App {
         print("START layout regression: initializing SwiftUI App, bundle=\(Bundle.main.bundleIdentifier ?? "none")")
         // Install before fixture setup or creation of the first scene. A test
         // with no first window must fail as reliably as a later layout hang.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 90) {
-            fputs("FAIL layout regression: 90-second startup/layout watchdog expired\n", stderr)
+        // The complete 18-cycle macOS 27 regression previously took 88.5s;
+        // leave bounded headroom for slower hosted Window Server runs.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 150) {
+            fputs("FAIL layout regression: 150-second startup/layout watchdog expired\n", stderr)
             exit(2)
         }
         do {
@@ -409,6 +411,7 @@ private final class LayoutRegressionDriver: ObservableObject {
             // back to the library without presenting a modal close confirmation.
             store.editor = nil
             try await settle()
+            print("PASS layout interaction cycle \(cycle + 1)/18")
         }
 
         library.makeKeyAndOrderFront(nil)

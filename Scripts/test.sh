@@ -213,7 +213,7 @@ try:
         reader = threading.Thread(target=stream_output, daemon=True)
         reader.start()
         try:
-            status = process.wait(timeout=120)
+            status = process.wait(timeout=180)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
@@ -229,7 +229,7 @@ try:
         sys.exit(1)
     print("PASS layout regression: no AppKit NSTableView reentrancy warning", flush=True)
 except subprocess.TimeoutExpired:
-    print("FAIL layout regression: external 120-second process timeout", file=sys.stderr, flush=True)
+    print("FAIL layout regression: external 180-second process timeout", file=sys.stderr, flush=True)
     sys.exit(2)
 except subprocess.CalledProcessError as error:
     print(f"FAIL layout regression: process exited with status {error.returncode}", file=sys.stderr, flush=True)
