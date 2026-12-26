@@ -6,63 +6,63 @@ import Darwin
 /// actual signed EPUBCheck binary. Only a disposable fixture is opened.
 @main
 @MainActor
-private struct EPUBCheckUIRegressionApp: App {
-    @NSApplicationDelegateAdaptor(EPUBCheckUIRegressionDelegate.self) private var delegate
-    @StateObject private var driver: EPUBCheckUIDriver
-
-    init() {
+private enum EPUBCheckUIRegressionApp {
+    static func main() {
         setbuf(stdout, nil)
-        print("START EPUBCheck UI: initializing native fixture, bundle=\(Bundle.main.bundleIdentifier ?? "none")")
+        print("START EPUBCheck UI: explicit AppKit application")
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
             fputs("FAIL EPUBCheck UI: watchdog expired\n", stderr)
             exit(2)
         }
-        let driver = EPUBCheckUIDriver()
-        _driver = StateObject(wrappedValue: driver)
-        print("START EPUBCheck UI: initialized fixture")
-    }
-
-    var body: some Scene {
-        WindowGroup("Folio repeat-check regression") {
-            ScrollView {
-                LibraryValidationView(bookURL: driver.book, standard: driver.model)
-                    .padding(16)
-                    .id(driver.identity)
-            }
-            .frame(minWidth: 350, minHeight: 450)
-            .background(ValidationWindowCapture(driver: driver))
-        }
-        .defaultSize(width: 475, height: 680)
-        .defaultLaunchBehavior(.presented)
+        let app = NSApplication.shared
+        let delegate = EPUBCheckUIRegressionDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+        fatalError("AppKit event loop returned before assertions completed")
     }
 }
 
 @MainActor
 private final class EPUBCheckUIRegressionDelegate: NSObject, NSApplicationDelegate {
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        print("START EPUBCheck UI: applicationWillFinishLaunching")
-        NSApp.setActivationPolicy(.regular)
-    }
+    private var window: NSWindow?
+    private var driver: EPUBCheckUIDriver?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        print("START EPUBCheck UI: applicationDidFinishLaunching windows=\(NSApp.windows.count)")
+        print("START EPUBCheck UI: constructing native window")
+        let driver = EPUBCheckUIDriver()
+        self.driver = driver
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 475, height: 680),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered, defer: false)
+        window.title = "Folio repeat-check regression"
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ValidationInspectorHost(driver: driver))
+        window.center()
+        self.window = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        print("START EPUBCheck UI: explicit window ordered front, visible=\(window.isVisible)")
+        DispatchQueue.main.async { driver.start(window) }
     }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 @MainActor
-private struct ValidationWindowCapture: NSViewRepresentable {
-    let driver: EPUBCheckUIDriver
-    func makeNSView(context: Context) -> Capture { Capture(driver) }
-    func updateNSView(_ nsView: Capture, context: Context) {}
-    final class Capture: NSView {
-        weak var driver: EPUBCheckUIDriver?
-        init(_ driver: EPUBCheckUIDriver) { self.driver = driver; super.init(frame: .zero) }
-        required init?(coder: NSCoder) { fatalError("not supported") }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            DispatchQueue.main.async { [weak driver] in driver?.start(window) }
+private struct ValidationInspectorHost: View {
+    @ObservedObject var driver: EPUBCheckUIDriver
+
+    var body: some View {
+        ScrollView {
+            LibraryValidationView(bookURL: driver.book, standard: driver.model)
+                .padding(16)
+                .id(driver.identity)
         }
+        .frame(minWidth: 350, minHeight: 450)
     }
 }
 
