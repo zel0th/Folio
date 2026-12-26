@@ -31,6 +31,7 @@ jobs:
       - name: Full regression tests including NSTableView warning gate
         run: ./Scripts/test.sh
       - name: Build and verify ARM64 application
+        id: package
         run: ./Scripts/build-app.sh
       - name: Verify native EPUBCheck and isolated helper
         run: ./Scripts/test-epubcheck.sh
@@ -59,6 +60,16 @@ jobs:
           path: build/EPUBCheckVerification/
           if-no-files-found: error
           retention-days: 14
+      - name: Save diagnostic helper if the isolated check fails
+        if: failure() && steps.package.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: EPUBCheck-diagnostic-helper-macOS-27
+          path: |
+            dist/Folio-0.4.6-macOS-arm64.zip
+            build/EPUBCheckVerification/
+          if-no-files-found: warn
+          retention-days: 2
       - name: Save layout screenshots
         if: always()
         uses: actions/upload-artifact@v4

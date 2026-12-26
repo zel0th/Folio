@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(prefix="Folio-EPUBCheck-probe-") as raw, tempfi
       ("build-cwd",outer,root,"ru",True,False),
       ("build-scratch-parity-shape",build,build,"en",False,False),
     ]
+    cases.append(("quiet-file-output",outer,outer,"ru",True,False))
     for name,parent,cwd,locale,tmp,version in cases:
         scratch=parent/name
         scratch.mkdir(mode=0o700)
@@ -36,8 +37,17 @@ with tempfile.TemporaryDirectory(prefix="Folio-EPUBCheck-probe-") as raw, tempfi
         if cwd==parent: cwd=scratch
         command=["/usr/bin/sandbox-exec","-D","scratch="+str(scratch),"-p",profile,str(binary)]+arguments
         try:
-            result=subprocess.run(command,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=30)
-            print(f"EPUBCheck standalone synthetic probe {name}: exit={result.returncode} report={report.is_file()} bytes={report.stat().st_size if report.is_file() else -1}; output={result.stdout[:4096].decode(errors='replace')}",flush=True)
+            if name=="quiet-file-output":
+                command.append("--quiet")
+                output=scratch/"validator.log"
+                with output.open("wb") as stream:
+                    result=subprocess.run(command,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT,timeout=30)
+                with output.open("rb") as stream:
+                    captured=stream.read(4096)
+            else:
+                result=subprocess.run(command,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=30)
+                captured=result.stdout[:4096]
+            print(f"EPUBCheck standalone synthetic probe {name}: exit={result.returncode} report={report.is_file()} bytes={report.stat().st_size if report.is_file() else -1}; output={captured.decode(errors='replace')}",flush=True)
         except subprocess.TimeoutExpired:
             print(f"EPUBCheck standalone synthetic probe {name}: timeout",flush=True)
 PY

@@ -86,11 +86,19 @@ struct EPUBCheckRunner {
         let temporary = manager.temporaryDirectory.appendingPathComponent("Folio-EPUBCheck-\(UUID().uuidString)", isDirectory: true)
         try manager.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: temporary) }
-        // Resolve /var -> /private/var for the kernel's sandbox path filters.
-        let scratch = temporary.resolvingSymlinksInPath()
-        let input = url.standardizedFileURL.path
-        let report = scratch.appendingPathComponent("report.json")
-        let log = scratch.appendingPathComponent("validator.log")
+        // Preserve the kernel-canonical spelling, including /private/var.
+        // Foundation URL/NSString normalization on macOS may remove /private.
+        func canonicalPath(_ path: String) -> String? {
+            guard let resolved = path.withCString({ realpath($0, nil) }) else { return nil }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        guard let scratchPath = canonicalPath(temporary.path) else { throw EPUBCheckFailure.launchFailed }
+        guard let input = canonicalPath(url.path) else { throw EPUBCheckFailure.missingBook }
+        let scratch = URL(fileURLWithPath: scratchPath, isDirectory: true)
+        let reportPath = scratchPath + "/report.json"
+        let report = URL(fileURLWithPath: reportPath)
+        let log = URL(fileURLWithPath: scratchPath + "/validator.log")
         guard manager.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw EPUBCheckFailure.launchFailed
         }
@@ -100,14 +108,14 @@ struct EPUBCheckRunner {
         process.executableURL = URL(fileURLWithPath: sandbox)
         // Deny network and persistent writes. No fallback to an unrestricted validator.
         // System/framework reads remain available for the native image and helper dylibs.
-        process.arguments = ["-D", "scratch=\(scratch.path)", "-p",
+        process.arguments = ["-D", "scratch=\(scratchPath)", "-p",
                              "(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param \"scratch\")))",
                              binary.path, "-Xmx512m", "-Djava.awt.headless=true",
-                             "-Djava.io.tmpdir=\(scratch.path)", "-Duser.home=\(scratch.path)",
-                             input, "--json", report.path, "--quiet",
+                             "-Djava.io.tmpdir=\(scratchPath)", "-Duser.home=\(scratchPath)",
+                             input, "--json", reportPath,
                              "--locale", locale, "--maxOfEachMessage", "25"]
         // Never inherit JAVA_TOOL_OPTIONS, CLASSPATH, proxy or credentials.
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": scratch.path, "TMPDIR": scratch.path,
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": scratchPath, "TMPDIR": scratchPath,
                                "LANG": "en_US.UTF-8"]
         process.currentDirectoryURL = scratch
         process.standardOutput = output
@@ -147,7 +155,7 @@ struct EPUBCheckRunner {
                 guard let data = try? handle.read(upToCount: 4096) else { return nil }
                 return String(decoding: data, as: UTF8.self)
             } ?? ""
-            FileHandle.standardError.write(Data("EPUBCheck CI diagnostic: \(stage); reason=\(process.terminationReason.rawValue); status=\(process.terminationStatus); reportPresent=\(present); reportBytes=\(reportSize); locale=\(locale); log=\(detail)\n".utf8))
+            FileHandle.standardError.write(Data("EPUBCheck CI diagnostic: \(stage); reason=\(process.terminationReason.rawValue); status=\(process.terminationStatus); reportPresent=\(present); reportBytes=\(reportSize); locale=\(locale); canonicalScratch=\(scratchPath); log=\(detail)\n".utf8))
         }
         #endif
         guard process.terminationReason == .exit, let bytes = try? Data(contentsOf: report), bytes.count <= Self.maxReportBytes else {
