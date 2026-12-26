@@ -5,6 +5,42 @@ cd "$ROOT"
 TEST_ROOT="$ROOT/.build/regression"
 # Run against the actual signed bundle, not a system-installed Java or development JDK.
 test -x "$ROOT/build/Folio.app/Contents/Resources/EPUBCheck/bin/epubcheck"
+# Diagnose the signed, relocated helper with only disposable synthetic data.
+# Every probe uses the same no-network/no-persistent-write sandbox as Folio.
+python3 - "$ROOT" <<'PY'
+import os, pathlib, shutil, subprocess, sys, tempfile
+root = pathlib.Path(sys.argv[1]).resolve()
+binary = root/"build/Folio.app/Contents/Resources/EPUBCheck/bin/epubcheck"
+source = root/"build/Fixtures/Анна Лесная_Тихий свет.epub"
+profile = '(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param "scratch")))'
+with tempfile.TemporaryDirectory(prefix="Folio-EPUBCheck-probe-") as raw, tempfile.TemporaryDirectory(prefix="Folio-EPUBCheck-probe-",dir=root/"build") as build_raw:
+    outer = pathlib.Path(raw).resolve()
+    build = pathlib.Path(build_raw).resolve()
+    input_file = outer/"Годная книга с пробелами.epub"
+    shutil.copyfile(source,input_file)
+    cases = [
+      ("version", outer, outer, "ru", True, True),
+      ("runtime-shape-ru",outer,outer,"ru",True,False),
+      ("runtime-shape-en",outer,outer,"en",True,False),
+      ("without-TMPDIR",outer,outer,"ru",False,False),
+      ("build-cwd",outer,root,"ru",True,False),
+      ("build-scratch-parity-shape",build,build,"en",False,False),
+    ]
+    for name,parent,cwd,locale,tmp,version in cases:
+        scratch=parent/name
+        scratch.mkdir(mode=0o700)
+        env={"PATH":"/usr/bin:/bin","HOME":str(scratch),"LANG":"en_US.UTF-8"}
+        if tmp: env["TMPDIR"]=str(scratch)
+        report=scratch/"report.json"
+        arguments=["--version"] if version else ["-Xmx512m","-Djava.awt.headless=true","-Djava.io.tmpdir="+str(scratch),"-Duser.home="+str(scratch),str(input_file),"--json",str(report),"--locale",locale,"--maxOfEachMessage","25"]
+        if cwd==parent: cwd=scratch
+        command=["/usr/bin/sandbox-exec","-D","scratch="+str(scratch),"-p",profile,str(binary)]+arguments
+        try:
+            result=subprocess.run(command,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=30)
+            print(f"EPUBCheck standalone synthetic probe {name}: exit={result.returncode} report={report.is_file()} bytes={report.stat().st_size if report.is_file() else -1}; output={result.stdout[:4096].decode(errors='replace')}",flush=True)
+        except subprocess.TimeoutExpired:
+            print(f"EPUBCheck standalone synthetic probe {name}: timeout",flush=True)
+PY
 swiftc -D FOLIO_EPUBCHECK_TESTS -parse-as-library -module-cache-path "$ROOT/.build/module-cache" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
