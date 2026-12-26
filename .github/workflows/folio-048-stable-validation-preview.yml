@@ -1,7 +1,7 @@
 name: Folio 0.4.8 native preview
 on:
   push:
-    branches: [codex/stable-validation-0.4.8]
+    branches: [codex/stable-validation-0.4.8-r2]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   macos-27-preview:
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/stable-validation-0.4.8'
+    needs: macos-26-regression
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/stable-validation-0.4.8-r2'
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
@@ -79,8 +80,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   macos-26-regression:
-    needs: macos-27-preview
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/stable-validation-0.4.8'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/stable-validation-0.4.8-r2'
     runs-on: macos-26
     timeout-minutes: 55
     steps:

@@ -27,13 +27,16 @@ with tempfile.TemporaryDirectory(prefix="Folio-EPUBCheck-probe-") as raw, tempfi
       ("build-scratch-parity-shape",build,build,"en",False,False),
     ]
     cases.append(("quiet-file-output",outer,outer,"ru",True,False))
+    invalid_input = outer/"Повреждённая книга.epub"
+    invalid_input.write_bytes(b"not an EPUB")
+    cases.append(("corrupt-English",outer,outer,"en",True,False))
     for name,parent,cwd,locale,tmp,version in cases:
         scratch=parent/name
         scratch.mkdir(mode=0o700)
         env={"PATH":"/usr/bin:/bin","HOME":str(scratch),"LANG":"en_US.UTF-8"}
         if tmp: env["TMPDIR"]=str(scratch)
         report=scratch/"report.json"
-        arguments=["--version"] if version else ["-Xmx512m","-Djava.awt.headless=true","-Djava.io.tmpdir="+str(scratch),"-Duser.home="+str(scratch),str(input_file),"--json",str(report),"--locale",locale,"--maxOfEachMessage","25"]
+        arguments=["--version"] if version else ["-Xmx512m","-Djava.awt.headless=true","-Djava.io.tmpdir="+str(scratch),"-Duser.home="+str(scratch),str(invalid_input if name=="corrupt-English" else input_file),"--json",str(report),"--locale",locale,"--maxOfEachMessage","25"]
         if cwd==parent: cwd=scratch
         command=["/usr/bin/sandbox-exec","-D","scratch="+str(scratch),"-p",profile,str(binary)]+arguments
         try:
@@ -54,10 +57,40 @@ PY
 swiftc -D FOLIO_EPUBCHECK_TESTS -parse-as-library -module-cache-path "$ROOT/.build/module-cache" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
-    Sources/Folio/LibraryValidation.swift Sources/Folio/EPUBCheck.swift \
+    Sources/Folio/LibraryValidation.swift Sources/Folio/EPUBCheckProcess.swift Sources/Folio/EPUBCheck.swift \
     Tests/Integration/EPUBCheckRegression.swift -o "$TEST_ROOT/epubcheck-tests"
+# Bound the synthetic regression executable independently of the overall CI
+# job timeout. Inherit stdout/stderr for immediate START/PASS diagnostics; the
+# owned process group includes any validator child even if its parent stalls.
 JAVA_TOOL_OPTIONS='-THIS_MUST_NOT_REACH_JAVA' CLASSPATH='/nonexistent' \
-    "$TEST_ROOT/epubcheck-tests" "$ROOT/build/Folio.app/Contents/Resources" "$ROOT/build/Fixtures"
+python3 - "$TEST_ROOT/epubcheck-tests" "$ROOT/build/Folio.app/Contents/Resources" "$ROOT/build/Fixtures" <<'PYRUN'
+import os, pathlib, signal, subprocess, sys, tempfile
+command = sys.argv[1:]
+with tempfile.TemporaryDirectory(prefix="Folio-EPUBCheck-watchdog-") as temp:
+    process = subprocess.Popen(command, start_new_session=True)
+    try:
+        code = process.wait(timeout=210)
+    except subprocess.TimeoutExpired:
+        print("TIMEOUT synthetic EPUBCheck regression (210s); collecting bounded process sample", flush=True)
+        sample = pathlib.Path(temp) / "sample.txt"
+        try:
+            subprocess.run(["/usr/bin/sample", str(process.pid), "2", "1", "-file", str(sample)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=8, check=False)
+            if sample.is_file():
+                with sample.open("rb") as stream:
+                    print(stream.read(65536).decode(errors="replace"), flush=True)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"Synthetic regression sample unavailable: {e}", flush=True)
+        finally:
+            # Do not poll/reap the leader first: it reserves the process-group
+            # identity until wait(), even if it exits while sample runs.
+            try: os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            try: process.wait(timeout=10)
+            except subprocess.TimeoutExpired: print("Synthetic process did not reap after SIGKILL", flush=True)
+        raise SystemExit(124)
+    raise SystemExit(code)
+PYRUN
 
 # Native click regression against the full rendered library window and packaged checker.
 LAYOUT_SOURCES=()

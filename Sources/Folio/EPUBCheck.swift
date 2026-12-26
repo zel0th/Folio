@@ -62,11 +62,14 @@ enum EPUBCheckFailure: LocalizedError {
     }
 }
 
-struct EPUBCheckRunner {
+struct EPUBCheckRunner: Sendable {
     static let version = "5.4.0"
     static let maxReportBytes = 16 * 1024 * 1024
     let resources: URL?
     let timeLimit: TimeInterval
+    #if FOLIO_EPUBCHECK_TESTS
+    var testProcessStarted: (@Sendable (pid_t, URL) -> Void)?
+    #endif
     init(resources: URL? = Bundle.main.resourceURL, timeLimit: TimeInterval = 120) {
         self.resources = resources
         self.timeLimit = timeLimit
@@ -86,7 +89,8 @@ struct EPUBCheckRunner {
         guard manager.isExecutableFile(atPath: sandbox) else { throw EPUBCheckFailure.sandboxUnavailable }
         let temporary = manager.temporaryDirectory.appendingPathComponent("Folio-EPUBCheck-\(UUID().uuidString)", isDirectory: true)
         try manager.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? manager.removeItem(at: temporary) }
+        let scratchLease = EPUBCheckScratch(temporary)
+        defer { withExtendedLifetime(scratchLease) {} }
         // Preserve the kernel-canonical spelling, including /private/var.
         // Foundation URL/NSString normalization on macOS may remove /private.
         func canonicalPath(_ path: String) -> String? {
@@ -96,56 +100,37 @@ struct EPUBCheckRunner {
         }
         guard let scratchPath = canonicalPath(temporary.path) else { throw EPUBCheckFailure.launchFailed }
         guard let input = canonicalPath(url.path) else { throw EPUBCheckFailure.missingBook }
-        let scratch = URL(fileURLWithPath: scratchPath, isDirectory: true)
         let reportPath = scratchPath + "/report.json"
         let report = URL(fileURLWithPath: reportPath)
         let log = URL(fileURLWithPath: scratchPath + "/validator.log")
         guard manager.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw EPUBCheckFailure.launchFailed
         }
-        let output = try FileHandle(forWritingTo: log)
-        defer { try? output.close() }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: sandbox)
         // Deny network and persistent writes. No fallback to an unrestricted validator.
         // System/framework reads remain available for the native image and helper dylibs.
-        process.arguments = ["-D", "scratch=\(scratchPath)", "-p",
+        let arguments = ["-D", "scratch=\(scratchPath)", "-p",
                              "(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param \"scratch\")))",
                              binary.path, "-Xmx512m", "-Djava.awt.headless=true",
                              "-Djava.io.tmpdir=\(scratchPath)", "-Duser.home=\(scratchPath)",
                              input, "--json", reportPath,
                              "--locale", locale, "--maxOfEachMessage", "25"]
         // Never inherit JAVA_TOOL_OPTIONS, CLASSPATH, proxy or credentials.
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": scratchPath, "TMPDIR": scratchPath,
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": scratchPath, "TMPDIR": scratchPath,
                                "LANG": "en_US.UTF-8"]
-        process.currentDirectoryURL = scratch
-        process.standardOutput = output
-        process.standardError = output
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { throw EPUBCheckFailure.launchFailed }
-        // Process.run replaces sandbox-exec with the native checker. Terminate it on cancellation,
-        // time or output limit before deleting its private scratch directory.
-        defer {
-            if process.isRunning {
-                process.terminate()
-                usleep(150_000)
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                process.waitUntilExit()
-            }
-        }
-        let deadline = ProcessInfo.processInfo.systemUptime + timeLimit
-        func oversized(_ file: URL) -> Bool {
-            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            return size > Self.maxReportBytes
-        }
-        while process.isRunning {
-            try Task.checkCancellation()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw EPUBCheckFailure.timedOut }
-            guard !oversized(report), !oversized(log) else { throw EPUBCheckFailure.reportTooLarge }
-            try await Task.sleep(nanoseconds: 100_000_000)
-        }
+        #if FOLIO_EPUBCHECK_TESTS
+        let started = testProcessStarted
+        #else
+        let started: (@Sendable (pid_t, URL) -> Void)? = nil
+        #endif
+        let exit = try await EPUBCheckProcess.run(executable: sandbox, arguments: arguments, environment: environment,
+                                                  directory: scratchPath, log: log, report: report,
+                                                  maxBytes: Self.maxReportBytes, timeLimit: timeLimit,
+                                                  scratch: scratchLease, onStarted: started)
         try Task.checkCancellation()
-        guard !oversized(report), !oversized(log) else { throw EPUBCheckFailure.reportTooLarge }
+        guard !EPUBCheckProcess.oversized(report, maxBytes: Self.maxReportBytes),
+              !EPUBCheckProcess.oversized(log, maxBytes: Self.maxReportBytes) else {
+            throw EPUBCheckFailure.reportTooLarge
+        }
         #if FOLIO_EPUBCHECK_TESTS
         // This diagnostic is compiled only in the synthetic CI regression executable.
         func logTestFailure(_ stage: String) {
@@ -156,17 +141,17 @@ struct EPUBCheckRunner {
                 guard let data = try? handle.read(upToCount: 4096) else { return nil }
                 return String(decoding: data, as: UTF8.self)
             } ?? ""
-            FileHandle.standardError.write(Data("EPUBCheck CI diagnostic: \(stage); reason=\(process.terminationReason.rawValue); status=\(process.terminationStatus); reportPresent=\(present); reportBytes=\(reportSize); locale=\(locale); canonicalScratch=\(scratchPath); log=\(detail)\n".utf8))
+            FileHandle.standardError.write(Data("EPUBCheck CI diagnostic: \(stage); normalExit=\(exit.exitedNormally); status=\(exit.status); reportPresent=\(present); reportBytes=\(reportSize); locale=\(locale); canonicalScratch=\(scratchPath); log=\(detail)\n".utf8))
         }
         #endif
-        guard process.terminationReason == .exit, let bytes = try? Data(contentsOf: report), bytes.count <= Self.maxReportBytes else {
+        guard exit.exitedNormally, let bytes = try? Data(contentsOf: report), bytes.count <= Self.maxReportBytes else {
             #if FOLIO_EPUBCHECK_TESTS
             logTestFailure("missing or unreadable report")
             #endif
             throw EPUBCheckFailure.invalidReport
         }
         guard before == LibraryValidationStamp.read(url) else { throw EPUBCheckFailure.fileChanged }
-        do { return try EPUBCheckResult.decode(bytes, exitStatus: process.terminationStatus, stamp: before, url: url) }
+        do { return try EPUBCheckResult.decode(bytes, exitStatus: exit.status, stamp: before, url: url) }
         catch {
             #if FOLIO_EPUBCHECK_TESTS
             logTestFailure("JSON decoding or status validation: \(error)")
