@@ -1,0 +1,67 @@
+name: Publish verified Folio 0.4.8 preview
+on:
+  push:
+    branches: [codex/publish-048-build14]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/publish-048-build14'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require both native jobs and exact source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/zel0th/Folio/actions/runs/51956198399 | jq -e '.head_sha == "71140164efb45b6a39c4b8c5d226824d27a0c191" and .conclusion == "success"'
+          gh api repos/zel0th/Folio/actions/runs/51956198399/jobs | jq -e '([.jobs[] | select(.name == "macos-27-preview" and .conclusion == "success")] | length == 1) and ([.jobs[] | select(.name == "macos-26-regression" and .conclusion == "success")] | length == 1)'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Folio-0.4.8-preview-macOS-27-arm64
+          run-id: 51956198399
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify and publish exact package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          test "$(stat -c '%s' Folio-0.4.8-macOS-arm64.zip)" = 288818653
+          printf '%s  %s\n' c7436822105b3c4c37d74bb5b5ca7719f1df51df127ee8aafc5ce8a7b937823c Folio-0.4.8-macOS-arm64.zip | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Folio-0.4.8-macOS-arm64.zip
+          if gh release view v0.4.8 --repo zel0th/Folio >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite"; exit 1
+          fi
+          if gh api repos/zel0th/Folio/git/ref/tags/v0.4.8 > tag.json 2>/dev/null; then
+            jq -e '.object.sha == "71140164efb45b6a39c4b8c5d226824d27a0c191"' tag.json
+          fi
+          cat > notes.md <<'END_NOTES'
+          ## Русский
+          - Полная проверка EPUBCheck закреплена внизу правой панели, вне прокрутки. Отчёт остаётся в инспекторе.
+          - Состояние проверок теперь принадлежит окну библиотеки и сохраняется при перестроении инспектора; действие привязано к нативной кнопке.
+          - При проверке показаны прогресс и отмена. Локальные диагностические события не содержат имён файлов и содержимого книг.
+          - Встроенный EPUBCheck 5.4.0, отдельная Java/JRE не требуется. Проверка не изменяет книгу.
+          - Сборка 14 ограничивает время выполнения и завершения дочернего процесса, включая принудительный таймаут и отмену неподатливого процесса.
+          
+          ## English
+          - The full EPUBCheck action now stays in a fixed inspector footer, outside the scrolling content.
+          - Validation state belongs to the library window rather than a replaceable inspector, and the native control retains its own current action. Progress/cancellation are visible.
+          - Local validation diagnostics record control and operation events without book paths or contents. Bundled EPUBCheck 5.4.0 requires no separate Java/JRE; checks are read-only.
+          - Build 14 uses bounded POSIX child-process supervision with verified cancellation, timeout, and child reaping.
+          
+          ## Verification
+          [Native macOS 27 and 26 CI](https://github.com/zel0th/Folio/actions/runs/51956198399): 471/471 matching validator reports and 38 bundled checker checks per OS; 12 native actions in a full-library test host across two process launches per OS, including window resizing, refreshed metadata, changed selection, fresh report, restored enablement and unchanged fixture bytes. Separate four packaged application launch smoke tests on each OS. This tests the real LibraryView and bundled checker within a dedicated native test window; the original Mac symptom still needs real-world confirmation.
+          
+          Apple Silicon, macOS 14+ target, tested on 26 and 27. Ad-hoc signed, not Apple-notarized. Source and third-party notices included.
+          
+          SHA-256: `c7436822105b3c4c37d74bb5b5ca7719f1df51df127ee8aafc5ce8a7b937823c`
+          
+          END_NOTES
+          gh release create v0.4.8 Folio-0.4.8-macOS-arm64.zip SHA256SUMS.txt --repo zel0th/Folio --target 71140164efb45b6a39c4b8c5d226824d27a0c191 --title "Folio 0.4.8 (build 14) — stable validation controls (preview)" --notes-file notes.md --prerelease
+          test "$(gh api repos/zel0th/Folio/git/ref/tags/v0.4.8 --jq .object.sha)" = 71140164efb45b6a39c4b8c5d226824d27a0c191
+          gh release view v0.4.8 --repo zel0th/Folio --json isDraft,isPrerelease,assets | jq -e '.isDraft == false and .isPrerelease == true and ([.assets[] | select(.name == "Folio-0.4.8-macOS-arm64.zip" and .size == 288818653)] | length == 1) and ([.assets[] | select(.name == "SHA256SUMS.txt")] | length == 1)'
