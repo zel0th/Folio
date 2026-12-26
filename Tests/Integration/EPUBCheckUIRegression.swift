@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 import Darwin
+import FolioCore
 
-/// A real native SwiftUI host with the scrolling validation inspector and
-/// actual signed EPUBCheck binary. Only a disposable fixture is opened.
+/// Full library window: actual LibraryView, NSSplitViewController, store,
+/// scrolling inspector and fixed validation footer with packaged EPUBCheck.
 @main
 @MainActor
 private enum EPUBCheckUIRegressionApp {
@@ -33,7 +34,7 @@ private final class EPUBCheckUIRegressionDelegate: NSObject, NSApplicationDelega
         let driver = EPUBCheckUIDriver()
         self.driver = driver
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 475, height: 680),
+            contentRect: NSRect(x: 0, y: 0, width: 1260, height: 820),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered, defer: false)
         window.title = "Folio repeat-check regression"
@@ -57,30 +58,34 @@ private struct ValidationInspectorHost: View {
     @ObservedObject var driver: EPUBCheckUIDriver
 
     var body: some View {
-        ScrollView {
-            LibraryValidationView(bookURL: driver.book, standard: driver.model)
-                .padding(16)
-                .id(driver.identity)
-        }
-        .frame(minWidth: 350, minHeight: 450)
+        LibraryView(validationSession: driver.session)
+            .environmentObject(driver.store)
+            .environmentObject(AppPreferences.shared)
+            .frame(minWidth: 980, minHeight: 650)
     }
 }
 
 @MainActor
 private final class EPUBCheckUIDriver: ObservableObject {
-    @Published var identity = UUID()
-    @Published private(set) var model: EPUBCheckModel
-    let book: URL
-    private let runner: EPUBCheckRunner
-    private let original: Data
+    let session: LibraryValidationSession
+    let store: LibraryStore
+    let directory: URL
+    private var original: [URL: Data] = [:]
     private var started = false
+    private var model: EPUBCheckModel { session.standard }
 
     init() {
         let args = CommandLine.arguments
-        runner = EPUBCheckRunner(resources: URL(fileURLWithPath: args[1]))
-        model = EPUBCheckModel(runner: runner)
-        book = URL(fileURLWithPath: args[2])
-        original = try! Data(contentsOf: book)
+        session = LibraryValidationSession(runner: EPUBCheckRunner(resources: URL(fileURLWithPath: args[1])))
+        directory = URL(fileURLWithPath: args[2], isDirectory: true)
+        setenv("FOLIO_LIBRARY", directory.path, 1)
+        setenv("FOLIO_DATA_DIRECTORY", directory.deletingLastPathComponent().appendingPathComponent("Data").path, 1)
+        UserDefaults.standard.setVolatileDomain([
+            "folio.language": "ru", "folio.appearance": "auto",
+            "excludedBookPaths": [String](), "ApplePersistenceIgnoreState": true,
+            "NSQuitAlwaysKeepsWindows": false, "NSShouldRestoreWindows": false
+        ], forName: UserDefaults.argumentDomain)
+        store = LibraryStore(loadLibrary: false)
     }
 
     func start(_ window: NSWindow) {
@@ -91,21 +96,35 @@ private final class EPUBCheckUIDriver: ObservableObject {
         window.makeKeyAndOrderFront(nil)
         Task { @MainActor in
             do {
-                for index in 0..<4 {
-                    print("START EPUBCheck UI: click cycle \(index + 1)")
-                    if index == 2 {
-                        // Recreate the entire validation view and its model.
-                        model = EPUBCheckModel(runner: runner)
-                        identity = UUID()
+                let catalog = await LibraryCatalogCache.shared.scan(directory)
+                guard catalog.failures.isEmpty, catalog.books.count >= 2 else { throw failure("native library fixture catalog failed") }
+                for book in catalog.books { original[book.id] = try Data(contentsOf: book.id) }
+                let expanded = catalog.books.enumerated().map { index, book -> BookItem in
+                    var metadata = book.metadata
+                    if index == 0 {
+                        metadata.description = String(repeating: "Длинное описание для проверки прокрутки инспектора. ", count: 160)
                     }
+                    return BookItem(id: book.id, metadata: metadata, coverData: book.coverData, fileSize: book.fileSize)
+                }
+                store.books = expanded
+                store.selection = expanded[0].id
+                try await settle(window)
+                for index in 0..<6 {
+                    print("START EPUBCheck UI: full library click cycle \(index + 1)")
+                    if index == 1 { window.setContentSize(NSSize(width: 1000, height: 680)) }
+                    if index == 2 { window.setContentSize(NSSize(width: 1380, height: 900)) }
+                    if index == 4 { store.selection = expanded[1].id }
                     try await settle(window)
+                    guard let book = store.selection else { throw failure("no current library selection") }
                     let before = model.lastCheckedAt
                     let button = try await actionButton(window)
                     print("START EPUBCheck UI: native button found, enabled=\(button.isEnabled)")
                     guard button.isEnabled else { throw failure("button disabled before click \(index)") }
-                    button.scrollToVisible(button.bounds)
-                    try await settle(window)
-                    if index.isMultiple(of: 2) {
+                    guard button.window === window, !button.isHiddenOrHasHiddenAncestor,
+                          button.visibleRect.contains(NSPoint(x: button.bounds.midX, y: button.bounds.midY)) else {
+                        throw failure("fixed action is not visible in the library window")
+                    }
+                    if index != 5 {
                         // AppKit sends the event at the actual visible button
                         // position in the test window; exercise hit testing,
                         // not a direct call to the validation model.
@@ -137,21 +156,35 @@ private final class EPUBCheckUIDriver: ObservableObject {
                     guard model.isRunning || model.lastCheckedAt.map({ stamp in before.map { stamp > $0 } ?? true }) == true else {
                         throw failure("button did not initiate validation \(index)")
                     }
+                    if index == 2 {
+                        // Replace the real inspector root by publishing fresh
+                        // book metadata while the selected book stays the same.
+                        // A per-window validation must not be cancelled.
+                        var changed = expanded
+                        let first = expanded[0]
+                        var metadata = first.metadata
+                        metadata.description += " Дополнительное описание."
+                        changed[0] = BookItem(id: first.id, metadata: metadata, coverData: first.coverData, fileSize: first.fileSize)
+                        store.books = changed
+                    }
                     for _ in 0..<600 {
                         if !model.isRunning { break }
                         try await Task.sleep(nanoseconds: 100_000_000)
                     }
                     guard !model.isRunning, model.result?.url == book.standardizedFileURL,
+                          let report = model.result, !report.messages.isEmpty,
                           let checked = model.lastCheckedAt, (before.map { checked > $0 } ?? true) else {
                         throw failure("validation did not return a fresh report \(index): \(model.error ?? "no error")")
                     }
                     try await settle(window)
                     let next = try await actionButton(window)
                     guard next.isEnabled else { throw failure("button did not re-enable \(index)") }
-                    guard try Data(contentsOf: book) == original else { throw failure("fixture changed") }
-                    print("PASS native validation action \(index + 1)/4, fresh timestamp and enabled control")
+                    for (url, bytes) in original {
+                        guard try Data(contentsOf: url) == bytes else { throw failure("fixture changed") }
+                    }
+                    print("PASS native validation action \(index + 1)/6, fresh timestamp and enabled control")
                 }
-                print("PASS native EPUBCheck repeat and recreated inspector regression")
+                print("PASS native EPUBCheck repeated full-library window regression")
                 exit(0)
             } catch {
                 fputs("FAIL EPUBCheck UI: \(error)\n", stderr)

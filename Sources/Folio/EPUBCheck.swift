@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Combine
 import Darwin
 
@@ -175,6 +176,12 @@ struct EPUBCheckRunner {
     }
 }
 
+/// Local, narrowly scoped diagnostic events. No paths, book content, report
+/// text or credentials are recorded; no network or separate log file.
+enum ValidationTrace {
+    static let log = Logger(subsystem: "com.zel0th.Folio", category: "validation")
+}
+
 @MainActor
 final class EPUBCheckModel: ObservableObject {
     @Published private(set) var result: EPUBCheckResult?
@@ -199,8 +206,12 @@ final class EPUBCheckModel: ObservableObject {
     /// not run (or has been cancelled during a view rebuild).
     func start(for url: URL, locale: String) {
         select(url)
-        guard !isRunning, let selected else { return }
+        guard !isRunning, let selected else {
+            ValidationTrace.log.info("Full check model declined start; running=\(self.isRunning)")
+            return
+        }
         cancel(); result = nil; error = nil; needsRecheck = false; lastCheckedAt = nil; isRunning = true
+        ValidationTrace.log.notice("Full check started")
         let generation = self.generation
         let runner = self.runner
         let work = Task.detached(priority: .userInitiated) { try await runner.check(selected, locale: locale) }
@@ -213,8 +224,9 @@ final class EPUBCheckModel: ObservableObject {
             case .success(let result):
                 guard LibraryValidationStamp.read(selected) == result.stamp else { self.needsRecheck = true; return }
                 self.result = result; self.lastCheckedAt = Date()
+                ValidationTrace.log.notice("Full check completed")
             case .failure(let error):
-                if !(error is CancellationError) { self.error = error.localizedDescription }
+                if !(error is CancellationError) { self.error = error.localizedDescription; ValidationTrace.log.error("Full check failed") }
             }
         }
     }
@@ -223,6 +235,7 @@ final class EPUBCheckModel: ObservableObject {
         self.result = nil; lastCheckedAt = nil; needsRecheck = true
     }
     func cancel() {
+        if isRunning { ValidationTrace.log.notice("Full check cancelled") }
         generation = UUID(); worker?.cancel(); completion?.cancel()
         worker = nil; completion = nil; isRunning = false
     }

@@ -7,6 +7,11 @@ struct LibraryView: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var preferences = AppPreferences.shared
     @StateObject private var grouping = LibraryGroupingModel()
+    @StateObject private var validation: LibraryValidationSession
+
+    init(validationSession: LibraryValidationSession? = nil) {
+        _validation = StateObject(wrappedValue: validationSession ?? LibraryValidationSession())
+    }
     @AppStorage("folio.libraryViewStyle") private var viewStyle = 0
     @AppStorage("folio.libraryBookScale") private var bookScale = 1.0
     @FocusState private var collectionFocused: Bool
@@ -89,10 +94,11 @@ struct LibraryView: View {
         .navigationTitle(L("Библиотека"))
         .tint(.orange)
         .frame(minWidth: 980, minHeight: 650)
-        .onAppear { grouping.observe(store); updateRecent() }
+        .onAppear { grouping.observe(store); updateRecent(); validation.select(store.selection) }
         .onChange(of: store.books) { _, _ in updateRecent() }
         .onReceive(NotificationCenter.default.publisher(for: ReadingPositionFile.didChangeRecent)) { _ in updateRecent() }
-        .onDisappear { grouping.stopObserving() }
+        .onDisappear { grouping.stopObserving(); validation.cancel() }
+        .onChange(of: store.selection) { _, next in validation.select(next) }
         .onChange(of: store.filter) { _, _ in
             if !store.filteredBooks.contains(where: { $0.id == store.selection }) { store.selection = store.filteredBooks.first?.id }
         }
@@ -214,7 +220,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var inspector: some View {
         if let book = store.selectedBook {
-            BookInspector(book: book, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor)
+            BookInspector(book: book, validation: validation, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor)
         } else {
             ContentUnavailableView(L("Выберите книгу"), systemImage: "book.closed", description: Text(L("Здесь появятся обложка и сведения.")))
         }
@@ -553,6 +559,7 @@ private struct BookInspector: View {
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.colorScheme) private var colorScheme
     let book: BookItem
+    let validation: LibraryValidationSession
     let openBook: (String) -> Void
     let filterByAuthor: (String) -> Void
     private var creditedAuthors: [String] {
@@ -565,6 +572,7 @@ private struct BookInspector: View {
         return max(0.2, min(3, image.size.width / image.size.height))
     }
     var body: some View {
+        VStack(spacing: 0) {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "")
@@ -604,7 +612,7 @@ private struct BookInspector: View {
                     Text(book.metadata.description).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Divider()
-                LibraryValidationView(bookURL: book.id).id(book.id)
+                LibraryValidationView(bookURL: book.id, model: validation.quick, standard: validation.standard, showFullAction: false).id(book.id)
                 Divider()
                 Text(book.id.lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 HStack {
@@ -614,6 +622,9 @@ private struct BookInspector: View {
                         .help(L("Удалить книгу…")).accessibilityLabel(L("Удалить книгу…"))
                 }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Divider()
+        LibraryValidationFooter(bookURL: book.id, model: validation.quick, standard: validation.standard)
         }
     }
     @ViewBuilder private var bookActions: some View {
@@ -633,5 +644,39 @@ private struct BookInspector: View {
                 Text(value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+
+/// A fixed, non-scrolling inspector footer. The user can reach the full
+/// validation action even when long reports or book descriptions occupy the
+/// scroll area; the button state follows the persistent validation session.
+private struct LibraryValidationFooter: View {
+    let bookURL: URL
+    @ObservedObject var model: LibraryValidationModel
+    @ObservedObject var standard: EPUBCheckModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard)
+                Spacer(minLength: 0)
+            }
+            if standard.isRunning || model.isValidating {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(L("Проверка книги…")).font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if standard.isRunning {
+                        Button(L("Отменить")) { standard.cancel() }
+                    }
+                }
+            } else if let checked = standard.lastCheckedAt {
+                Text(LFormat("Проверено: %@", checked.formatted(date: .omitted, time: .standard)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }

@@ -59,19 +59,23 @@ swiftc -D FOLIO_EPUBCHECK_TESTS -parse-as-library -module-cache-path "$ROOT/.bui
 JAVA_TOOL_OPTIONS='-THIS_MUST_NOT_REACH_JAVA' CLASSPATH='/nonexistent' \
     "$TEST_ROOT/epubcheck-tests" "$ROOT/build/Folio.app/Contents/Resources" "$ROOT/build/Fixtures"
 
-# Native click regression against the exact rendered inspector and packaged checker.
+# Native click regression against the full rendered library window and packaged checker.
+LAYOUT_SOURCES=()
+for source in Sources/Folio/*.swift Sources/Folio/Views/*.swift; do
+    if [[ "$source" != "Sources/Folio/FolioApp.swift" ]]; then
+        LAYOUT_SOURCES+=("$source")
+    fi
+done
 swiftc -parse-as-library -module-cache-path "$ROOT/.build/module-cache" \
-    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
-    Sources/Folio/LibraryValidation.swift Sources/Folio/EPUBCheck.swift \
-    Sources/Folio/Localization.swift Sources/Folio/Views/LibraryValidationView.swift \
-    Tests/Integration/EPUBCheckUIRegression.swift -o "$TEST_ROOT/epubcheck-ui-tests"
+    "${LAYOUT_SOURCES[@]}" Tests/Integration/EPUBCheckUIRegression.swift -o "$TEST_ROOT/epubcheck-ui-tests"
 UI_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/folio-epubcheck-ui.XXXXXX")
 trap 'rm -rf "$UI_ROOT"' EXIT
 mkdir -p "$UI_ROOT/Home" "$UI_ROOT/Tmp"
-python3 - "$TEST_ROOT/epubcheck-ui-tests" "$ROOT/build/Folio.app/Contents/Resources" "$UI_ROOT" <<'PY'
+python3 - "$TEST_ROOT/epubcheck-ui-tests" "$ROOT/build/Folio.app/Contents/Resources" "$UI_ROOT" "$ROOT/build/Fixtures" <<'PY'
 import os, pathlib, plistlib, shutil, subprocess, sys, uuid
-binary, resources, root = map(pathlib.Path, sys.argv[1:])
+binary, resources, root, source_fixtures = map(pathlib.Path, sys.argv[1:])
 app = root / "Folio EPUBCheck UI Regression.app"
 contents = app / "Contents"
 executable = contents / "MacOS" / binary.name
@@ -83,9 +87,22 @@ with (contents / "Info.plist").open("wb") as stream:
                    "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
                    "LSMinimumSystemVersion": "14.0", "NSPrincipalClass": "NSApplication"}, stream)
 subprocess.run(["/usr/bin/codesign","--force","--deep","--sign","-",str(app)],check=True,timeout=60)
-fixture = root / "Повторная проверка.epub"
-fixture.write_bytes(b"synthetic invalid EPUB: the actual validator will report an error")
-before = fixture.read_bytes()
+import zipfile
+fixture = root / "Books"
+fixture.mkdir()
+for src in sorted(source_fixtures.glob("*.epub")):
+    dst = fixture / src.name
+    # Keep EPUB metadata readable by actual catalog, but exercise a populated
+    # official validation report using missing internal links in the chapter.
+    with zipfile.ZipFile(src) as old, zipfile.ZipFile(dst, "w") as new:
+        for info in old.infolist():
+            data = old.read(info)
+            if info.filename == "EPUB/chapter.xhtml":
+                links = "".join(f'<p><a href="missing-{i}.xhtml">Synthetic test link {i}</a></p>' for i in range(40))
+                data = data.replace(b"</body>", links.encode() + b"</body>")
+            new.writestr(info, data)
+before = {p.name: p.read_bytes() for p in fixture.glob("*.epub")}
+assert len(before) >= 2
 env = os.environ.copy()
 env.update({"CFFIXED_USER_HOME": str(root/"Home"), "TMPDIR": str(root/"Tmp")+"/"})
 for launch in (1, 2):
@@ -98,8 +115,8 @@ for launch in (1, 2):
         print(f"TIMEOUT native UI launch {launch}: {e.stdout!r}", flush=True)
         raise
     print(run.stdout, flush=True)
-    if run.returncode != 0 or run.stdout.count("PASS native validation action ") != 4:
-        raise SystemExit("Native repeated-button validation failed or did not run all four clicks")
-    assert fixture.read_bytes() == before
-print("PASS: native repeated-validation action across two full test process launches", flush=True)
+    if run.returncode != 0 or run.stdout.count("PASS native validation action ") != 6:
+        raise SystemExit("Native repeated-button validation failed or did not run all six actions")
+    assert {p.name:p.read_bytes() for p in fixture.glob("*.epub")} == before
+print("PASS: 12 native full-library repeated-validation actions across two process launches", flush=True)
 PY

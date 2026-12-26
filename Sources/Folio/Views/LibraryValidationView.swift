@@ -2,19 +2,43 @@ import SwiftUI
 import AppKit
 import FolioCore
 
+/// Keep the two validation models with the library window, not the
+/// replaceable SwiftUI root of the native split-view inspector.
+@MainActor
+final class LibraryValidationSession: ObservableObject {
+    let quick: LibraryValidationModel
+    let standard: EPUBCheckModel
+
+    init(runner: EPUBCheckRunner = .init()) {
+        quick = LibraryValidationModel()
+        standard = EPUBCheckModel(runner: runner)
+    }
+
+    func select(_ book: URL?) {
+        guard let book else {
+            quick.cancel()
+            standard.cancel()
+            return
+        }
+        quick.selectBook(book)
+        standard.select(book)
+    }
+
+    func cancel() {
+        quick.cancel()
+        standard.cancel()
+    }
+}
+
 /// Validation belongs to the selected saved EPUB, not to an editor tab.
 @MainActor
 struct LibraryValidationView: View {
     let bookURL: URL
-    @StateObject private var model = LibraryValidationModel()
-    @StateObject private var standard: EPUBCheckModel
+    @ObservedObject var model: LibraryValidationModel
+    @ObservedObject var standard: EPUBCheckModel
+    var showFullAction = true
     @State private var severityFilter: Filter = .all
     @State private var standardPage = 0
-
-    init(bookURL: URL, standard: EPUBCheckModel? = nil) {
-        self.bookURL = bookURL
-        _standard = StateObject(wrappedValue: standard ?? EPUBCheckModel())
-    }
 
     private enum Filter: Hashable { case all, errors, warnings, limitations }
 
@@ -26,7 +50,7 @@ struct LibraryValidationView: View {
                 if model.isValidating { ProgressView().controlSize(.small) }
             }
             HStack {
-                Button(L("Проверить")) { severityFilter = .all; model.validate() }
+                Button(L("Проверить")) { severityFilter = .all; model.selectBook(bookURL); model.validate() }
                     .disabled(model.isValidating || standard.isRunning)
                     .accessibilityIdentifier("library-validate-book")
                 if model.isValidating {
@@ -37,7 +61,7 @@ struct LibraryValidationView: View {
             }
             if model.isValidating {
                 Text(L("Проверка книги…")).font(.caption).foregroundStyle(.secondary)
-            } else if let report = model.report {
+            } else if let report = model.report, report.url == bookURL.standardizedFileURL {
                 let findings = report.diagnostics
                 Label(findings.count == 0 ? L("Проблем не обнаружено") : LFormat("Замечаний: %d", findings.count),
                       systemImage: findings.count == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -82,9 +106,10 @@ struct LibraryValidationView: View {
                 .font(.caption2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: standard.lastCheckedAt) { _, _ in standardPage = 0 }
         .task(id: bookURL) {
-            model.selectBook(bookURL)
-            standard.select(bookURL)
+            // The library window selects and cancels; a transient inspector
+            // must never change selection or cancel a still-running check.
             severityFilter = .all
             standardPage = 0
             while !Task.isCancelled {
@@ -94,7 +119,6 @@ struct LibraryValidationView: View {
                 standard.refresh()
             }
         }
-        .onDisappear { model.cancel(); standard.cancel() }
     }
 
 
@@ -102,14 +126,9 @@ struct LibraryValidationView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("EPUBCheck \(EPUBCheckRunner.version)", systemImage: "checkmark.seal").font(.headline)
             HStack {
-                EPUBCheckActionButton(
-                    title: L("Полная проверка EPUB"),
-                    enabled: !model.isValidating && !standard.isRunning
-                ) {
-                    standardPage = 0
-                    standard.start(for: bookURL, locale: FolioLocalization.currentLanguage)
+                if showFullAction {
+                    LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard)
                 }
-                .fixedSize()
                 if standard.isRunning {
                     ProgressView().controlSize(.small)
                     Button(L("Отменить")) { standard.cancel() }
@@ -121,7 +140,7 @@ struct LibraryValidationView: View {
                 .font(.caption2).foregroundStyle(.secondary)
             if standard.isRunning {
                 Text(L("Проверка книги…")).font(.caption).foregroundStyle(.secondary)
-            } else if let result = standard.result {
+            } else if let result = standard.result, result.url == bookURL.standardizedFileURL {
                 let summary = result.summary
                 let clean = summary.nFatal == 0 && summary.nError == 0 && summary.nWarning == 0
                 Label(clean ? L("Проблем не обнаружено") : L("EPUBCheck: обнаружены замечания"),
@@ -190,7 +209,7 @@ struct LibraryValidationView: View {
 
     private func copyStandard() {
         standard.refresh()
-        guard let report = standard.result else { return }
+        guard let report = standard.result, report.url == bookURL.standardizedFileURL else { return }
         let summary = report.summary
         var lines = ["EPUBCheck \(summary.checkerVersion)",
                      LFormat("Критических: %d · Ошибок: %d · Предупреждений: %d", summary.nFatal, summary.nError, summary.nWarning)]
@@ -291,34 +310,69 @@ struct LibraryValidationView: View {
 }
 
 
-/// Native action control inside the scrolling inspector. The coordinator's
-/// closure is refreshed on every update so a recycled view always checks its
-/// current book, and the same control can be activated repeatedly.
+/// A visible entry point placed outside the inspector ScrollView in the
+/// full library window. It observes the same per-window validation models.
+@MainActor
+struct LibraryFullValidationButton: View {
+    let bookURL: URL
+    @ObservedObject var model: LibraryValidationModel
+    @ObservedObject var standard: EPUBCheckModel
+
+    var body: some View {
+        EPUBCheckActionButton(title: L("Полная проверка EPUB"),
+                              enabled: !model.isValidating && !standard.isRunning) {
+            guard !model.isValidating, !standard.isRunning else {
+                ValidationTrace.log.info("Full check ignored: a validation is already running")
+                return
+            }
+            standard.start(for: bookURL, locale: FolioLocalization.currentLanguage)
+        }
+        .fixedSize()
+    }
+}
+
+/// The button itself retains its action, independent of the lifetime of a
+/// SwiftUI representable coordinator during inspector root replacements.
 @MainActor
 private struct EPUBCheckActionButton: NSViewRepresentable {
     let title: String
     let enabled: Bool
     let action: @MainActor () -> Void
 
-    @MainActor
-    final class Coordinator: NSObject {
-        var action: @MainActor () -> Void
-        init(action: @escaping @MainActor () -> Void) { self.action = action }
-        @objc func invoke(_ sender: NSButton) { action() }
+    final class Control: NSButton {
+        var invoke: (@MainActor () -> Void)?
+        @objc func activateValidation(_ sender: NSButton) {
+            ValidationTrace.log.info("Full check control received action; enabled=\(self.isEnabled)")
+            guard isEnabled else { return }
+            invoke?()
+        }
+        override func mouseDown(with event: NSEvent) {
+            ValidationTrace.log.info("Full check control mouseDown; enabled=\(self.isEnabled)")
+            super.mouseDown(with: event)
+        }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
-
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.invoke(_:)))
+    func makeNSView(context: Context) -> Control {
+        let button = Control(frame: .zero)
         button.bezelStyle = .rounded
+        button.setButtonType(.momentaryPushIn)
+        button.keyEquivalent = "v"
+        button.keyEquivalentModifierMask = [.command, .shift]
         button.setAccessibilityIdentifier("library-epubcheck")
+        configure(button)
         return button
     }
 
-    func updateNSView(_ button: NSButton, context: Context) {
-        context.coordinator.action = action
-        button.title = title
-        button.isEnabled = enabled
+    func updateNSView(_ button: Control, context: Context) { configure(button) }
+
+    private func configure(_ button: Control) {
+        button.invoke = action
+        button.target = button
+        button.action = #selector(Control.activateValidation(_:))
+        if button.title != title { button.title = title }
+        if button.isEnabled != enabled {
+            button.isEnabled = enabled
+            ValidationTrace.log.info("Full check control enabled changed: \(enabled)")
+        }
     }
 }
