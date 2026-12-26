@@ -1,0 +1,37 @@
+name: Publish verified Folio 0.4.7 asset
+on:
+  push:
+    branches: [codex/publish-047-asset]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/publish-047-asset'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Folio-0.4.7-preview-macOS-27-arm64
+          run-id: 51932213405
+          github-token: ${{ github.token }}
+          path: release
+      - name: Confirm exact approved package and existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          test "$(stat -c '%s' Folio-0.4.7-macOS-arm64.zip)" = 288787441
+          printf '%s  %s\n' e3d4e294d0e231e3afdaee316f1b1641c916227ab4393396b957fd69b45475f2 Folio-0.4.7-macOS-arm64.zip | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Folio-0.4.7-macOS-arm64.zip
+          test "$(gh api repos/zel0th/Folio/git/ref/tags/v0.4.7 --jq .object.sha)" = d88a52978b7f3986783237383ab74a1f421fdc50
+          gh release view v0.4.7 --repo zel0th/Folio --json isDraft,isPrerelease,assets > release.json
+          jq -e '.isDraft == false and .isPrerelease == true' release.json
+          if jq -e '.assets[] | select(.name == "Folio-0.4.7-macOS-arm64.zip")' release.json >/dev/null; then
+            echo "Asset already exists; refusing to overwrite"; exit 1
+          fi
+          gh release upload v0.4.7 Folio-0.4.7-macOS-arm64.zip --repo zel0th/Folio
+          gh release view v0.4.7 --repo zel0th/Folio --json assets | jq -e '.assets[] | select(.name == "Folio-0.4.7-macOS-arm64.zip" and .size == 288787441)'
