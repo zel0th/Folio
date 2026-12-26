@@ -88,11 +88,13 @@ fixture.write_bytes(b"synthetic invalid EPUB: the actual validator will report a
 before = fixture.read_bytes()
 env = os.environ.copy()
 env.update({"CFFIXED_USER_HOME": str(root/"Home"), "TMPDIR": str(root/"Tmp")+"/"})
-run = subprocess.run([str(executable), str(resources), str(fixture), "-ApplePersistenceIgnoreState", "YES",
-                      "-NSQuitAlwaysKeepsWindows", "NO", "-NSShouldRestoreWindows", "NO"],
-                     env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=195)
-print(run.stdout, flush=True)
-if run.returncode != 0 or run.stdout.count("PASS native validation action ") != 4:
-    raise SystemExit("Native repeated-button validation failed or did not run all four clicks")
-assert fixture.read_bytes() == before
+for launch in (1, 2):
+    run = subprocess.run([str(executable), str(resources), str(fixture), "-ApplePersistenceIgnoreState", "YES",
+                          "-NSQuitAlwaysKeepsWindows", "NO", "-NSShouldRestoreWindows", "NO"],
+                         env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=195)
+    print(f"Native UI process launch {launch}/2:\n{run.stdout}", flush=True)
+    if run.returncode != 0 or run.stdout.count("PASS native validation action ") != 4:
+        raise SystemExit("Native repeated-button validation failed or did not run all four clicks")
+    assert fixture.read_bytes() == before
+print("PASS: native repeated-validation action across two full test process launches", flush=True)
 PY

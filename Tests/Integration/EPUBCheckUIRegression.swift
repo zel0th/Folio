@@ -5,6 +5,7 @@ import Darwin
 /// A real native SwiftUI host with the scrolling validation inspector and
 /// actual signed EPUBCheck binary. Only a disposable fixture is opened.
 @main
+@MainActor
 private struct EPUBCheckUIRegressionApp: App {
     @StateObject private var driver = EPUBCheckUIDriver()
 
@@ -30,6 +31,7 @@ private struct EPUBCheckUIRegressionApp: App {
     }
 }
 
+@MainActor
 private struct ValidationWindowCapture: NSViewRepresentable {
     let driver: EPUBCheckUIDriver
     func makeNSView(context: Context) -> Capture { Capture(driver) }

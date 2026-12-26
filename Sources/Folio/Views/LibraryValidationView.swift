@@ -298,11 +298,12 @@ struct LibraryValidationView: View {
 private struct EPUBCheckActionButton: NSViewRepresentable {
     let title: String
     let enabled: Bool
-    let action: () -> Void
+    let action: @MainActor () -> Void
 
+    @MainActor
     final class Coordinator: NSObject {
-        var action: () -> Void
-        init(action: @escaping () -> Void) { self.action = action }
+        var action: @MainActor () -> Void
+        init(action: @escaping @MainActor () -> Void) { self.action = action }
         @objc func invoke(_ sender: NSButton) { action() }
     }
 
