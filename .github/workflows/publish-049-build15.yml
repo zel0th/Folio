@@ -1,0 +1,66 @@
+name: Publish verified Folio 0.4.9 preview
+on:
+  push:
+    branches: [codex/publish-049-build15]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/publish-049-build15'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require both native jobs and exact source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/zel0th/Folio/actions/runs/51967276184 | jq -e '.head_sha == "1dada599aed2574fd533b204cce041860eb553c2" and .conclusion == "success"'
+          gh api repos/zel0th/Folio/actions/runs/51967276184/jobs | jq -e '([.jobs[] | select(.id == 160698181454 and .name == "macos-27-preview" and .conclusion == "success")] | length == 1) and ([.jobs[] | select(.id == 160686934823 and .name == "macos-26-regression" and .conclusion == "success")] | length == 1)'
+          gh api repos/zel0th/Folio/actions/artifacts/17922539174 | jq -e '.workflow_run.head_sha == "1dada599aed2574fd533b204cce041860eb553c2" and .expired == false and .digest == "sha256:f6c26131401b882edce015742981c54a2b30c973f940fbaf32af1a358b0f41ef"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Folio-0.4.9-preview-macOS-27-arm64
+          run-id: 51967276184
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify and publish exact package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          test "$(stat -c '%s' Folio-0.4.9-macOS-arm64.zip)" = 288935357
+          printf '%s  %s\n' 70d204997ebb07082deb7cb82c75e965068cc466b7c54d1a96e81bbb569bef11 Folio-0.4.9-macOS-arm64.zip | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Folio-0.4.9-macOS-arm64.zip
+          if gh release view v0.4.9 --repo zel0th/Folio >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite"; exit 1
+          fi
+          if gh api repos/zel0th/Folio/git/ref/tags/v0.4.9 > tag.json 2>/dev/null; then
+            jq -e '.object.sha == "1dada599aed2574fd533b204cce041860eb553c2"' tag.json
+          fi
+          cat > notes.md <<'END_NOTES'
+          ## Русский
+          - Из отчёта EPUBCheck можно перейти к соответствующему редактируемому XHTML и строке ошибки.
+          - Безопасные исправления RSC-005 (однозначная обёртка прямого inline-содержимого blockquote) и RSC-012 (уникальный существующий якорь с корректным ID) предлагаются с предварительным просмотром.
+          - Перед применением проверяются исходная и временная изменённая копии. При новых существенных ошибках, отсутствии улучшения, незавершённой проверке или изменившемся исходнике применение блокируется.
+          - Применение только по явной команде пользователя; резервная копия проверяется, замена координируется, после сохранения выполняется повторная проверка.
+          - Неоднозначные ссылки, неподдерживаемые структуры и подписанные/зашифрованные EPUB не исправляются автоматически.
+          - Встроенный EPUBCheck 5.4.0, отдельная Java не нужна; все операции локальны.
+
+          ## English
+          - Jump from EPUBCheck diagnostics to the editable XHTML source and error location.
+          - Review narrowly supported RSC-005 blockquote repairs and RSC-012 fixes where an existing unique legacy anchor has a valid ID.
+          - Full before/after validation on temporary copies; refuse ambiguous, stale, incomplete, non-improving or materially regressive results.
+          - Explicit user confirmation, verified recoverable local backup, coordinated atomic replacement and repeat validation.
+          - Unsupported, signed/encrypted EPUBs and ambiguous links are not silently altered. The packaged EPUBCheck 5.4.0 requires no separate Java runtime.
+
+          ## Verification
+          [Native macOS 26 and 27 CI](https://github.com/zel0th/Folio/actions/runs/51967276184): 33 repair core assertions, 471/471 matching validator reports, 38 bundled checker checks, 12 actual native library actions across two launches per OS and four packaged-app launch checks. Native repair model verifies source navigation, read-only preview, dirty/stale refusal, coordinated apply, backup, revalidation, and retention of an unrelated diagnostic. Fixtures are synthetic; no user's real books were modified.
+          Apple Silicon, macOS 14+ target, tested on 26 and 27. Ad-hoc signed, not Apple-notarized. Corresponding source and third-party notices included.
+          END_NOTES
+          gh release create v0.4.9 Folio-0.4.9-macOS-arm64.zip SHA256SUMS.txt --repo zel0th/Folio --target 1dada599aed2574fd533b204cce041860eb553c2 --title "Folio 0.4.9 (build 15) — Safe EPUB repair" --notes-file notes.md --prerelease
+          test "$(gh api repos/zel0th/Folio/git/ref/tags/v0.4.9 --jq .object.sha)" = 1dada599aed2574fd533b204cce041860eb553c2
+          gh release view v0.4.9 --repo zel0th/Folio --json isDraft,isPrerelease,assets | jq -e '.isDraft == false and .isPrerelease == true and ([.assets[] | select(.name == "Folio-0.4.9-macOS-arm64.zip" and .size == 288935357)] | length == 1) and ([.assets[] | select(.name == "SHA256SUMS.txt")] | length == 1)'
