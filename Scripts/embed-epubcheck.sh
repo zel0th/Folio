@@ -63,8 +63,10 @@ env -i PATH=/usr/bin:/bin HOME="$STAGE/home" TMPDIR="$STAGE/tmp" LANG=en_US.UTF-
 tail -3 trace-run.log; tail -3 reference-run.log
 python3 "$ROOT/Scripts/epubcheck-native/merge-metadata.py" "$EP" "$ROOT/Scripts/epubcheck-native/trace-metadata.json" "$STAGE/trace/reachability-metadata.json" "$STAGE/config/reachability-metadata.json"
 mkdir -p "$STAGE/native"
+# Native Image may spawn clang without inheriting the shell's deployment target.
+# Pass the real target to both the compiler query and final link invocation.
 export MACOSX_DEPLOYMENT_TARGET=14.0
-"$NATIVE_IMAGE" --parallelism=2 -J-Xmx4g -J-XX:ActiveProcessorCount=2 -Ob -march=compatibility -Djava.awt.headless=true \
+"$NATIVE_IMAGE" -EMACOSX_DEPLOYMENT_TARGET=14.0 -H:NativeLinkerOption=-mmacosx-version-min=14.0 -H:CCompilerOption=-mmacosx-version-min=14.0 --parallelism=2 -J-Xmx4g -J-XX:ActiveProcessorCount=2 -Ob -march=compatibility -Djava.awt.headless=true \
     -H:+UnlockExperimentalVMOptions -H:ConfigurationFileDirectories="$STAGE/config" -H:+AddAllCharsets '-H:IncludeLocales=en,ru,de,fr,es' \
     -R:MaxHeapSize=512m -cp "$EP/epubcheck.jar:$EP/lib/*" com.adobe.epubcheck.tool.Checker "$STAGE/native/epubcheck"
 # Copy only generated Mach-O executable and required AOT helper dylibs (including
