@@ -1,5 +1,21 @@
 # Folio
 
+**Текущая проверенная предварительная версия / Current verified preview: 0.4.6** · Apple Silicon · macOS 14+
+
+[Скачать / Download release v0.4.6](https://github.com/zel0th/Folio/releases/tag/v0.4.6) · [Исходники этой сборки / Exact release source](https://github.com/zel0th/Folio/tree/78710519c08ffbaae0504e705310a57ea956f809)
+
+Библиотека, читалка и редактор EPUB 2/3: полнотекстовый поиск, сохранение позиции чтения, быстрый просмотр дубликатов, экспорт Markdown и встроенный нативный EPUBCheck 5.4.0 без отдельной Java/JRE.
+
+Native EPUB 2/3 library, reader and editor with full-text search, reading-position persistence, paged duplicate review, Markdown export and bundled native EPUBCheck 5.4.0 (no separate Java/JRE).
+
+Проверено на macOS 26 и 27: 471/471 отчёт EPUBCheck совпал с официальным валидатором, 13 тестов интеграции и нативный запуск на каждой системе. / Tested on macOS 26 and 27: 471/471 matching EPUBCheck reports, 13 integration checks and native launch tests on each OS.
+
+Распакуйте архив (или откройте DMG, если он предусмотрен выпуском) и перенесите `Folio.app` в «Программы». Сборка подписана ad hoc, без нотариализации Apple. / Unpack the archive (or open the DMG if supplied) and move the application to Applications. Ad-hoc signed, not Apple-notarized.
+
+## Документация предыдущей версии / Previous-version documentation
+
+Ниже сохранена документация предыдущего состояния основной ветки. Номера версий и ссылки в ней относятся к прежним выпускам. / The documentation below preserves the earlier main-branch state; its version numbers and links refer to earlier releases.
+
 Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия **0.4.2**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
 
 Готовые сборки: [GitHub Releases](https://github.com/zel0th/Folio/releases). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
