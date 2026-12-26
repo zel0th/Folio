@@ -25,6 +25,11 @@ swiftc -D FOLIO_RENAME_STANDALONE_TESTS -module-cache-path "$CLANG_MODULE_CACHE_
 swiftc -D FOLIO_DELETE_STANDALONE_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I Sources/CZlib Sources/FolioCore/*.swift Tests/FolioCoreTests/ResourceDeleteRegression.swift \
     -o "$TEST_ROOT/delete-tests"
+
+swiftc -D FOLIO_REPAIR_STANDALONE_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+    -I Sources/CZlib Sources/FolioCore/ZIPArchive.swift Sources/FolioCore/EPUBRepair.swift Tests/FolioCoreTests/EPUBRepairRegression.swift \
+    -o "$TEST_ROOT/repair-core-tests"
+"$TEST_ROOT/repair-core-tests" "$TEST_ROOT/repair-fixture.epub"
 "$TEST_ROOT/delete-tests"
 
 swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" Sources/Folio/WindowLifecycle.swift \
@@ -105,7 +110,7 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
     Sources/Folio/ReaderTextAnchor.swift Sources/Folio/ReadingPositionFile.swift \
-    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/LibraryValidation.swift Sources/Folio/LibraryTextSearch.swift Sources/Folio/AnnotationMarkdownExport.swift Sources/Folio/LibraryMaintenance.swift Sources/Folio/Views/LibraryTree.swift \
+    Sources/Folio/Localization.swift Sources/Folio/LibraryCatalogCache.swift Sources/Folio/LibraryStore.swift Sources/Folio/LibraryValidation.swift Sources/Folio/EPUBCheckProcess.swift Sources/Folio/EPUBCheck.swift Sources/Folio/LibraryRepair.swift Sources/Folio/LibraryTextSearch.swift Sources/Folio/AnnotationMarkdownExport.swift Sources/Folio/LibraryMaintenance.swift Sources/Folio/Views/LibraryTree.swift \
     Tests/Integration/LibraryRegression.swift Tests/Integration/ReadingPositionRegression.swift Tests/Integration/LibraryMaintenanceRegression.swift Tests/Integration/TextSearchExportRegression.swift \
     -o "$TEST_ROOT/library-tests"
 python3 Scripts/make-fixtures.py

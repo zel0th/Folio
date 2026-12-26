@@ -573,6 +573,7 @@ private struct BookInspector: View {
     }
     var body: some View {
         VStack(spacing: 0) {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "")
@@ -612,7 +613,7 @@ private struct BookInspector: View {
                     Text(book.metadata.description).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Divider()
-                LibraryValidationView(bookURL: book.id, model: validation.quick, standard: validation.standard, showFullAction: false).id(book.id)
+                LibraryValidationView(bookURL: book.id, model: validation.quick, standard: validation.standard, repair: validation.repair, showFullAction: false, onPreview: { proxy.scrollTo("repair-status", anchor: .top) }).id(book.id)
                 Divider()
                 Text(book.id.lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 HStack {
@@ -623,8 +624,9 @@ private struct BookInspector: View {
                 }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
+        }
         Divider()
-        LibraryValidationFooter(bookURL: book.id, model: validation.quick, standard: validation.standard)
+        LibraryValidationFooter(bookURL: book.id, model: validation.quick, standard: validation.standard, repair: validation.repair)
         }
     }
     @ViewBuilder private var bookActions: some View {
@@ -655,10 +657,11 @@ private struct LibraryValidationFooter: View {
     let bookURL: URL
     @ObservedObject var model: LibraryValidationModel
     @ObservedObject var standard: EPUBCheckModel
+    @ObservedObject var repair: LibraryRepairModel
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard)
+                LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard, repair: repair)
                 Spacer(minLength: 0)
             }
             if standard.isRunning || model.isValidating {

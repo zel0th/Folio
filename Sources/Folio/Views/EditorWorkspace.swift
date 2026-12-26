@@ -257,6 +257,7 @@ private struct ResourceEditor: View {
             }.frame(minWidth: 470, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { if editor.sourceJumpLine != nil { mode = 0 } }
     }
 
     private var optimizationButtons: some View {
@@ -280,7 +281,7 @@ private struct ResourceEditor: View {
         if selected?.isEditable == true {
             HSplitView {
                 if mode != 1 || !canPreview {
-                    SourceCodeEditor(text: Binding(get: { editor.sourceText }, set: { editor.sourceText = $0 }), language: selected?.mediaType ?? "", theme: preferences.syntaxTheme)
+                    SourceCodeEditor(text: Binding(get: { editor.sourceText }, set: { editor.sourceText = $0 }), language: selected?.mediaType ?? "", theme: preferences.syntaxTheme, jumpLine: editor.sourceJumpLine, jumpColumn: editor.sourceJumpColumn)
                         .id(editor.selectedResource).frame(minWidth: 230, maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel(L("Исходный код EPUB"))
                 }

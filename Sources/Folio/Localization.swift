@@ -40,6 +40,7 @@ enum FolioLocalization {
     }
 
     private static let errorPatterns: [(String, NSRegularExpression)] = [
+        "Не удалось подтвердить замену книги. Проверенная резервная копия: %@",
         "Не удалось загрузить обложку: ответ сайта %@.",
         "Не поддерживается кодировка ресурса %@. Используйте UTF-8 или UTF-16.",
         "Не удалось прочитать CSS для обновления ссылок: %@",
@@ -64,6 +65,24 @@ enum FolioLocalization {
     }()
 
     private static let translations = #"""
+Не удалось подтвердить замену книги. Проверенная резервная копия: %@|Could not verify replacement. Verified backup: %@|Der Austausch konnte nicht bestätigt werden. Geprüfte Sicherung: %@|Impossible de confirmer le remplacement. Sauvegarde vérifiée : %@|No se pudo confirmar la sustitución. Copia de seguridad verificada: %@
+Для этого замечания нет однозначного исправления. Используйте редактор исходного кода.|No unambiguous repair is available. Use the source editor.|Keine eindeutige Korrektur verfügbar. Verwenden Sie den Quelltexteditor.|Aucune correction univoque disponible. Utilisez l’éditeur de code source.|No hay una corrección inequívoca. Utilice el editor de código fuente.
+Автоматическое исправление для этого файла недоступно.|Automatic repair is unavailable for this file.|Automatische Korrektur für diese Datei nicht verfügbar.|La correction automatique est indisponible pour ce fichier.|La corrección automática no está disponible para este archivo.
+Исправление не прошло контрольную проверку EPUBCheck. Файл не изменён.|The repair failed EPUBCheck verification. The file is unchanged.|Die Korrektur hat die EPUBCheck-Prüfung nicht bestanden. Die Datei ist unverändert.|La correction a échoué à la vérification EPUBCheck. Le fichier est inchangé.|La corrección no superó la verificación EPUBCheck. El archivo no ha cambiado.
+Закройте книгу во всех вкладках и завершите другие операции.|Close this book in every tab and finish other operations.|Schließen Sie dieses Buch in allen Tabs und beenden Sie andere Vorgänge.|Fermez ce livre dans tous les onglets et terminez les autres opérations.|Cierre el libro en todas las pestañas y termine las demás operaciones.
+Ресурс недоступен для редактирования или файл изменён.|Resource is not editable or the file has changed.|Die Ressource ist nicht bearbeitbar oder die Datei wurde geändert.|La ressource n’est pas modifiable ou le fichier a changé.|El recurso no es editable o el archivo ha cambiado.
+Открыть исходный код|Open source code|Quelltext öffnen|Ouvrir le code source|Abrir código fuente
+Проверить исправление|Check repair|Korrektur prüfen|Vérifier la correction|Verificar corrección
+Применить проверенное исправление?|Apply verified repair?|Geprüfte Korrektur übernehmen?|Appliquer la correction vérifiée ?|¿Aplicar la corrección verificada?
+Применить исправление|Apply repair|Korrektur übernehmen|Appliquer la correction|Aplicar corrección
+Исходная книга будет заменена только после создания проверенной резервной копии.|The original book will be replaced only after creating a verified backup.|Das Originalbuch wird erst nach Erstellung einer geprüften Sicherung ersetzt.|Le livre original ne sera remplacé qu’après création d’une sauvegarde vérifiée.|El libro original solo se sustituirá después de crear una copia de seguridad verificada.
+Проверка исправления…|Checking repair…|Korrektur wird geprüft…|Vérification de la correction…|Verificando corrección…
+Сохранение исправления…|Saving repair…|Korrektur wird gespeichert…|Enregistrement de la correction…|Guardando corrección…
+Исправление сохранено|Repair saved|Korrektur gespeichert|Correction enregistrée|Corrección guardada
+Показать резервную копию|Reveal backup|Sicherung anzeigen|Afficher la sauvegarde|Mostrar copia de seguridad
+Проверенное исправление|Verified repair|Geprüfte Korrektur|Correction vérifiée|Corrección verificada
+Удалено замечаний: %d|Issues removed: %d|Behobene Meldungen: %d|Problèmes résolus : %d|Incidencias resueltas: %d
+Новых замечаний нет. Исходная книга ещё не изменена.|No new issues. The original book has not been changed.|Keine neuen Meldungen. Das Originalbuch wurde noch nicht geändert.|Aucun nouveau problème. Le livre original n’a pas été modifié.|No hay nuevas incidencias. El libro original aún no se ha modificado.
 Найти обложку…|Find cover…|Cover suchen…|Rechercher une couverture…|Buscar portada…
 Поиск обложки|Cover search|Coversuche|Recherche de couverture|Búsqueda de portada
 Название книги или автор|Book title or author|Buchtitel oder Autor|Titre du livre ou auteur|Título del libro o autor

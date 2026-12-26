@@ -8,13 +8,17 @@ import FolioCore
 final class LibraryValidationSession: ObservableObject {
     let quick: LibraryValidationModel
     let standard: EPUBCheckModel
+    let repair: LibraryRepairModel
+    private var selectedBook: URL?
 
     init(runner: EPUBCheckRunner = .init()) {
         quick = LibraryValidationModel()
         standard = EPUBCheckModel(runner: runner)
+        repair = LibraryRepairModel(runner: runner)
     }
 
     func select(_ book: URL?) {
+        if book != selectedBook { repair.cancel(); selectedBook = book }
         guard let book else {
             quick.cancel()
             standard.cancel()
@@ -25,6 +29,7 @@ final class LibraryValidationSession: ObservableObject {
     }
 
     func cancel() {
+        repair.cancel()
         quick.cancel()
         standard.cancel()
     }
@@ -36,7 +41,11 @@ struct LibraryValidationView: View {
     let bookURL: URL
     @ObservedObject var model: LibraryValidationModel
     @ObservedObject var standard: EPUBCheckModel
+    @ObservedObject var repair: LibraryRepairModel
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.openWindow) private var openWindow
     var showFullAction = true
+    var onPreview: () -> Void = {}
     @State private var severityFilter: Filter = .all
     @State private var standardPage = 0
 
@@ -51,7 +60,7 @@ struct LibraryValidationView: View {
             }
             HStack {
                 Button(L("Проверить")) { severityFilter = .all; model.selectBook(bookURL); model.validate() }
-                    .disabled(model.isValidating || standard.isRunning)
+                    .disabled(model.isValidating || standard.isRunning || repair.busy || repair.applying)
                     .accessibilityIdentifier("library-validate-book")
                 if model.isValidating {
                     Button(L("Отменить")) { model.cancel() }
@@ -107,6 +116,12 @@ struct LibraryValidationView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: standard.lastCheckedAt) { _, _ in standardPage = 0 }
+        .onChange(of: repair.preview?.stagedFingerprint) { _, value in
+            if value != nil { DispatchQueue.main.async { onPreview() } }
+        }
+        .onChange(of: repair.error) { _, value in
+            if value != nil { DispatchQueue.main.async { onPreview() } }
+        }
         .task(id: bookURL) {
             // The library window selects and cancels; a transient inspector
             // must never change selection or cancel a still-running check.
@@ -127,7 +142,7 @@ struct LibraryValidationView: View {
             Label("EPUBCheck \(EPUBCheckRunner.version)", systemImage: "checkmark.seal").font(.headline)
             HStack {
                 if showFullAction {
-                    LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard)
+                    LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard, repair: repair)
                 }
                 if standard.isRunning {
                     ProgressView().controlSize(.small)
@@ -138,6 +153,7 @@ struct LibraryValidationView: View {
             }
             Text(L("Нативный EPUBCheck входит в приложение. Отдельная Java не нужна; проверка локальная, без сети."))
                 .font(.caption2).foregroundStyle(.secondary)
+            repairStatus.id("repair-status")
             if standard.isRunning {
                 Text(L("Проверка книги…")).font(.caption).foregroundStyle(.secondary)
             } else if let result = standard.result, result.url == bookURL.standardizedFileURL {
@@ -180,6 +196,26 @@ struct LibraryValidationView: View {
                                     Text(item.message).font(.caption).textSelection(.enabled)
                                     ForEach(Array((item.locations ?? []).prefix(3).enumerated()), id: \.offset) { _, location in
                                         Text(locationText(location)).font(.caption2.monospaced()).textSelection(.enabled)
+                                        if let path = location.path, !path.isEmpty {
+                                            HStack(spacing: 8) {
+                                                Button(L("Открыть исходный код")) {
+                                                    guard LibraryValidationStamp.read(result.url) == result.stamp else {
+                                                        standard.refresh(); return
+                                                    }
+                                                    openWindow(id: "book", value: BookOpenRequest(url: result.url, mode: "content",
+                                                        searchStamp: result.stamp, sourcePath: path, sourceLine: location.line, sourceColumn: location.column))
+                                                }
+                                                .accessibilityIdentifier("library-repair-source")
+                                                if ["RSC-005", "RSC-012"].contains(item.ID), (location.line ?? 0) > 0 {
+                                                    Button(L("Проверить исправление")) {
+                                                        repair.prepare(report: result, issue: item, location: location)
+                                                    }
+                                                    .accessibilityIdentifier("library-repair-preview")
+                                                }
+                                            }.buttonStyle(.borderless)
+                                            .font(.caption2)
+                                            .disabled(repair.busy || repair.applying || standard.isRunning || model.isValidating || store.isBusy)
+                                        }
                                     }
                                     if let suggestion = item.suggestion { Text(suggestion).font(.caption2) }
                                 }
@@ -198,6 +234,68 @@ struct LibraryValidationView: View {
                 Text(L("Файл изменён. Повторите проверку.")).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    @ViewBuilder private var repairStatus: some View {
+        if repair.busy {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(L("Проверка исправления…")).font(.caption)
+                Button(L("Отменить")) { repair.cancel() }.buttonStyle(.borderless)
+            }
+        }
+        if repair.applying {
+            Label(L("Сохранение исправления…"), systemImage: "hourglass").font(.caption)
+        }
+        if let backup = repair.backup, sameBookURL(repair.activeBook, bookURL) {
+            Label(L("Исправление сохранено"), systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
+            Button(L("Показать резервную копию")) {
+                NSWorkspace.shared.activateFileViewerSelecting([backup])
+            }.buttonStyle(.link).font(.caption)
+        }
+        if let error = repair.error, sameBookURL(repair.activeBook, bookURL) { Text(error).font(.caption).foregroundStyle(.orange) }
+        if let preview = repair.preview, sameBookURL(preview.source.url, bookURL) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("Проверенное исправление")).font(.subheadline.weight(.semibold))
+                Text(preview.candidate.path).font(.caption2.monospaced())
+                Text(L("До")).font(.caption.weight(.medium))
+                Text(preview.candidate.before).font(.caption.monospaced()).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(L("После")).font(.caption.weight(.medium))
+                Text(preview.candidate.after).font(.caption.monospaced()).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(LFormat("Удалено замечаний: %d", preview.removed)).font(.caption)
+                Text(LFormat("Критических: %d · Ошибок: %d · Предупреждений: %d",
+                             preview.after.nFatal, preview.after.nError, preview.after.nWarning))
+                    .font(.caption2).foregroundStyle(.secondary)
+                Text(L("Новых замечаний нет. Исходная книга ещё не изменена.")).font(.caption2).foregroundStyle(.secondary)
+                if !store.canRepairBook(preview.source.url) {
+                    Text(L("Закройте книгу во всех вкладках и завершите другие операции.")).font(.caption2).foregroundStyle(.orange)
+                }
+                HStack {
+                    Button(L("Применить исправление")) { confirmAndApply(preview) }.buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("library-repair-apply")
+                        .disabled(repair.applying || !store.canRepairBook(preview.source.url) || standard.isRunning || model.isValidating ||
+                                  LibraryValidationStamp.read(preview.source.url) != preview.source.stamp)
+                    Button(L("Отмена")) { repair.cancel() }.disabled(repair.applying)
+                }
+            }
+            .padding(8)
+            .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
+            .accessibilityIdentifier("library-repair-summary")
+        }
+    }
+
+    private func confirmAndApply(_ preview: LibraryRepairPreview) {
+        let alert = NSAlert()
+        alert.messageText = L("Применить проверенное исправление?")
+        alert.informativeText = L("Исходная книга будет заменена только после создания проверенной резервной копии.")
+        alert.addButton(withTitle: L("Применить исправление"))
+        alert.addButton(withTitle: L("Отмена"))
+        guard alert.runModal() == .alertFirstButtonReturn,
+              repair.preview?.stagedFingerprint == preview.stagedFingerprint,
+              sameBookURL(store.selection, preview.source.url) else { return }
+        repair.apply(store: store, quick: model, standard: standard)
     }
 
     private func locationText(_ location: EPUBCheckResult.Message.Location) -> String {
@@ -317,11 +415,12 @@ struct LibraryFullValidationButton: View {
     let bookURL: URL
     @ObservedObject var model: LibraryValidationModel
     @ObservedObject var standard: EPUBCheckModel
+    @ObservedObject var repair: LibraryRepairModel
 
     var body: some View {
         EPUBCheckActionButton(title: L("Полная проверка EPUB"),
-                              enabled: !model.isValidating && !standard.isRunning) {
-            guard !model.isValidating, !standard.isRunning else {
+                              enabled: !model.isValidating && !standard.isRunning && !repair.busy && !repair.applying) {
+            guard !model.isValidating, !standard.isRunning, !repair.busy, !repair.applying else {
                 ValidationTrace.log.info("Full check ignored: a validation is already running")
                 return
             }

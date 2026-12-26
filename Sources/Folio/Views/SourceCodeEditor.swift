@@ -7,12 +7,16 @@ struct SourceCodeEditor: NSViewRepresentable {
     @Binding var text: String
     var language: String = ""
     var theme: String = "auto"
+    var jumpLine: Int?
+    var jumpColumn: Int?
     @Environment(\.colorScheme) private var colorScheme
 
-    init(text: Binding<String>, language: String = "", theme: String = "auto") {
+    init(text: Binding<String>, language: String = "", theme: String = "auto", jumpLine: Int? = nil, jumpColumn: Int? = nil) {
         _text = text
         self.language = language
         self.theme = theme
+        self.jumpLine = jumpLine
+        self.jumpColumn = jumpColumn
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
@@ -57,6 +61,24 @@ struct SourceCodeEditor: NSViewRepresentable {
             guard let editor else { return }
             coordinator?.dark = editor.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             coordinator?.scheduleHighlight(immediate: true)
+        }
+        if let line = jumpLine {
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor else { return }
+                let string = editor.string as NSString
+                guard line > 0, line <= string.length + 1 else { return }
+                var offset = 0
+                for _ in 1..<line {
+                    guard offset < string.length else { return }
+                    offset = NSMaxRange(string.lineRange(for: NSRange(location: offset, length: 0)))
+                }
+                let range = string.lineRange(for: NSRange(location: offset, length: 0))
+                let column = max(0, (jumpColumn ?? 1) - 1)
+                let position = min(NSMaxRange(range), offset + min(column, range.length))
+                editor.setSelectedRange(NSRange(location: position, length: 0))
+                editor.scrollRangeToVisible(range)
+                editor.window?.makeFirstResponder(editor)
+            }
         }
         return scroll
     }

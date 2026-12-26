@@ -22,11 +22,17 @@ struct BookOpenRequest: Codable, Hashable {
     let mode: String
     let searchChapter: String?
     let searchStamp: LibraryValidationStamp?
-    init(url: URL, mode: String, searchChapter: String? = nil, searchStamp: LibraryValidationStamp? = nil) {
+    let sourcePath: String?
+    let sourceLine: Int?
+    let sourceColumn: Int?
+    init(url: URL, mode: String, searchChapter: String? = nil, searchStamp: LibraryValidationStamp? = nil, sourcePath: String? = nil, sourceLine: Int? = nil, sourceColumn: Int? = nil) {
         self.url = url
         self.mode = mode
         self.searchChapter = searchChapter
         self.searchStamp = searchStamp
+        self.sourcePath = sourcePath
+        self.sourceLine = sourceLine
+        self.sourceColumn = sourceColumn
     }
 }
 
@@ -200,6 +206,20 @@ final class LibraryStore: ObservableObject {
                     errorMessage = L("Файл изменён. Повторите поиск.")
                     return
                 }
+            }
+            if let path = request.sourcePath {
+                guard let stamp = request.searchStamp, LibraryValidationStamp.read(request.url) == stamp,
+                      opened.resources.contains(where: { $0.id == path && $0.isEditable }) else {
+                    errorMessage = L("Ресурс недоступен для редактирования или файл изменён.")
+                    return
+                }
+                opened.selectResource(path)
+                guard opened.selectedResource == path, opened.errorMessage == nil else {
+                    errorMessage = opened.errorMessage ?? L("Ресурс недоступен для редактирования или файл изменён.")
+                    return
+                }
+                opened.sourceJumpLine = request.sourceLine
+                opened.sourceJumpColumn = request.sourceColumn
             }
             editor = opened
             editor?.workspaceTab = request.mode
@@ -433,6 +453,30 @@ final class LibraryStore: ObservableObject {
         return true
     }
 
+
+    func canRepairBook(_ url: URL) -> Bool {
+        !isBusy && Self.batchWritingPaths.isEmpty &&
+        !Self.instances.compactMap(\.value).contains(where: { sameBookURL($0.editor?.originalURL, url) })
+    }
+
+    func applyRepair(_ preview: LibraryRepairPreview) async throws -> URL {
+        let url = preview.source.url
+        guard LibraryValidationStamp.read(url) == preview.source.stamp else { throw LibraryRepairError.stale }
+        guard canRepairBook(url), let folder = libraryURL,
+              sameBookURL(url.deletingLastPathComponent(), folder) else { throw LibraryRepairError.conflict }
+        Self.batchWritingPaths = [canonicalBookPath(url)]
+        isBusy = true
+        defer {
+            Self.batchWritingPaths.removeAll()
+            isBusy = false
+            refresh()
+            notifyLibraryChanged()
+        }
+        let backup = try await Task.detached(priority: .utility) { try LibraryRepair.apply(preview) }.value
+        ReadingPositionFile.open(url, fingerprint: preview.fingerprint).move(to: url, fingerprint: preview.stagedFingerprint)
+        return backup
+    }
+
     /// Apply a confirmed immutable preview. Each file has an original backup;
     /// a late move collision stops the batch rather than overwriting a book.
     func applyBatch(_ plan: BatchMetadataPlan) async -> String {
@@ -586,6 +630,8 @@ final class BookEditor: ObservableObject {
     let originalFingerprint: String
     @Published var metadata: BookMetadata { didSet { if metadata != oldValue { isDirty = true } } }
     @Published var selectedResource: String?
+    @Published var sourceJumpLine: Int?
+    @Published var sourceJumpColumn: Int?
     @Published var sourceText = "" { didSet { if !loading && oldValue != sourceText { isDirty = true } } }
     @Published var isDirty = false
     @Published var coverData: Data?
@@ -761,6 +807,7 @@ final class BookEditor: ObservableObject {
             guard let resource = resources.first(where: { $0.id == path }) else { return }
             let text = resource.isEditable ? try document.text(for: path) : ""
             loading = true
+            if selectedResource != path { sourceJumpLine = nil; sourceJumpColumn = nil }
             selectedResource = path
             sourceText = text
             loadedSource = text

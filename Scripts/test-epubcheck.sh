@@ -153,3 +153,28 @@ for launch in (1, 2):
     assert {p.name:p.read_bytes() for p in fixture.glob("*.epub")} == before
 print("PASS: 12 native full-library repeated-validation actions across two process launches", flush=True)
 PY
+
+# Repair regression uses its own synthetic copy and the same packaged checker.
+# Never pass a real library to this executable.
+test -f "$TEST_ROOT/repair-fixture.epub"
+swiftc -parse-as-library -module-cache-path "$ROOT/.build/module-cache" \
+    -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
+    -Xlinker -rpath -Xlinker "$TEST_ROOT" \
+    "${LAYOUT_SOURCES[@]}" Tests/Integration/EPUBRepairUIModelRegression.swift -o "$TEST_ROOT/epub-repair-tests"
+python3 - "$TEST_ROOT/epub-repair-tests" "$ROOT/build/Folio.app/Contents/Resources" "$TEST_ROOT/repair-fixture.epub" <<'PYREPAIR'
+import os, pathlib, signal, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory(prefix="Folio-Repair-watchdog-") as raw:
+    root = pathlib.Path(raw)
+    (root/"Home").mkdir()
+    (root/"Tmp").mkdir()
+    env = os.environ.copy()
+    env.update({"CFFIXED_USER_HOME": str(root/"Home"), "TMPDIR": str(root/"Tmp")+"/"})
+    p = subprocess.Popen(sys.argv[1:], env=env, start_new_session=True)
+    try:
+        code = p.wait(timeout=210)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait(timeout=10)
+        raise SystemExit("Native EPUB repair regression timed out")
+    raise SystemExit(code)
+PYREPAIR

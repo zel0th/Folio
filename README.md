@@ -1,8 +1,8 @@
 # Folio
 
-Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия разработки **0.4.8 (сборка 14)**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
+Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия разработки **0.4.9 (сборка 15)**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
 
-Проверочная сборка 0.4.8 сохраняет состояние проверок за окном библиотеки, закрепляет кнопку полной проверки в нижней части инспектора и добавляет локальную диагностику без имён и содержимого книг. Доступна после успешного прогона CI в ветке `codex/stable-validation-0.4.8-r2`. Управление встроенным проверяющим процессом ограничено по времени, включая отмену и очистку; исправление требует повторной нативной проверки macOS 26 и 27. Выпуск в main не выполнен. Готовые опубликованные сборки: [GitHub Releases](https://github.com/zel0th/Folio/releases). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
+Проверочная сборка 0.4.9 добавляет исправление замечаний EPUBCheck через предпросмотр, контрольную проверку и резервную копию. Нативный прогон ещё не завершён; ветка `codex/epub-repair-0.4.9`. Предыдущая проверенная сборка: [0.4.8 (14)](https://github.com/zel0th/Folio/releases/tag/v0.4.8). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
 
 ## English overview
 
@@ -10,7 +10,7 @@ Folio is a native macOS EPUB library, reader and editor for Apple silicon (macOS
 
 ## Начало работы
 
-1. Распакуйте `Folio-0.4.8-macOS-arm64.zip` и перенесите `Folio.app` в «Программы».
+1. Распакуйте `Folio-0.4.9-macOS-arm64.zip` и перенесите `Folio.app` в «Программы».
 2. Выберите папку библиотеки. Приложение читает EPUB прямо в ней; вложенные папки не сканируются.
 3. Добавьте книги через «Файл → Добавить EPUB…» (`⌘O`). Импорт копирует файлы, сохраняя исходники.
 4. Выберите книгу и нажмите «Читать» или «Редактировать». Она откроется в отдельной вкладке. `⌘T` создаёт новую вкладку библиотеки.
@@ -112,7 +112,7 @@ EPUB с DRM не редактируются. Конвертации PDF/FB2, с�
 ./Scripts/build-app.sh
 ```
 
-Результат: `build/Folio.app` и `dist/Folio-0.4.8-macOS-arm64.zip`. Архив содержит приложение, инструкцию, лицензию и полный исходный код в папке `Source`, без кешей и пользовательских книг. Каталог ThirdPartySources содержит соответствующие исходники EPUBCheck, GraalVM/OpenJDK и Saxon, лицензии остаются в приложении. При распространении сохраняйте этот каталог вместе с архивом. Скрипт сборки создаёт arm64-бинарник, значок и локальную подпись. Кеши компилятора находятся в `.build`.
+Результат: `build/Folio.app` и `dist/Folio-0.4.9-macOS-arm64.zip`. Архив содержит приложение, инструкцию, лицензию и полный исходный код в папке `Source`, без кешей и пользовательских книг. Каталог ThirdPartySources содержит соответствующие исходники EPUBCheck, GraalVM/OpenJDK и Saxon, лицензии остаются в приложении. При распространении сохраняйте этот каталог вместе с архивом. Скрипт сборки создаёт arm64-бинарник, значок и локальную подпись. Кеши компилятора находятся в `.build`.
 
 Автономные тесты работают и без XCTest: проверяются архивы EPUB, метаданные и обложки, форматирование, переименование и удаление ресурсов и ссылок, кэш и жизненный цикл окон, подсветка синтаксиса, переводы, независимые состояния редакторов, сохранение, резервные копии и защита от конфликтов. Для `swift test` нужен XCTest из полного Xcode. Сетевые проверки включаются отдельно: `FOLIO_NETWORK_TESTS=1 ./Scripts/test.sh`.
 
@@ -128,3 +128,9 @@ FOLIO_LIBRARY="$PWD/build/Fixtures" build/Folio.app/Contents/MacOS/Folio
 `FOLIO_LIBRARY` временно выбирает тестовую папку, не меняя сохранённую библиотеку. Исходники приложения находятся в `Sources/Folio`, ядро EPUB — в `Sources/FolioCore`, сетевые источники — в `Sources/FolioMetadata`, тесты — в `Tests`, сборочные скрипты — в `Scripts`.
 
 Лицензия исходного кода — MIT.
+
+### Исправление замечаний EPUBCheck / EPUBCheck repair
+
+В результате полной проверки откройте исходный код указанного редактируемого ресурса прямо из замечания (строка и столбец). Для однозначных случаев RSC-005 (только строчное содержимое внутри `blockquote`) и RSC-012 (уникальный старый якорь с существующим ID на том же элементе) доступен проверяемый вариант исправления. Folio показывает код до и после, заново проверяет исходный и исправленный снимки встроенным EPUBCheck и разрешает замену только при устранении выбранного замечания без новых ошибок или предупреждений. Неоднозначные ссылки, смешанные блочные структуры, неполные отчёты, большие, подписанные или защищённые архивы требуют ручной редакторской проверки. Закройте книгу во всех вкладках перед применением. Folio сохраняет проверенную резервную копию в локальном каталоге Folio/Backups. Автоматическая массовая правка не выполняется.
+
+From a full validation report, open an editable resource directly at its reported line and column. For unambiguous RSC-005 cases (inline-only blockquote content) and RSC-012 cases (a unique legacy anchor with an existing ID on the same element), Folio can preview a narrow repair. It checks both original and proposed byte snapshots with the bundled EPUBCheck; replacement requires removal of the selected issue and no new errors or warnings. Ambiguous links, mixed block content, incomplete reports, large archives, signatures and protected publications require manual review. Close the book in every tab before applying. Folio creates a verified local backup in Folio/Backups. No unattended bulk repair is performed.

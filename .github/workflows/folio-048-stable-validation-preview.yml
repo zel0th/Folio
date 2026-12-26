@@ -1,16 +1,16 @@
-name: Folio 0.4.8 native preview
+name: Folio 0.4.9 native preview
 on:
   push:
-    branches: [codex/stable-validation-0.4.8-r2]
+    branches: [codex/epub-repair-0.4.9]
 permissions:
   contents: read
 concurrency:
-  group: folio-048-stable-validation-preview
+  group: folio-049-epub-repair-preview
   cancel-in-progress: false
 jobs:
   macos-27-preview:
     needs: macos-26-regression
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/stable-validation-0.4.8-r2'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/epub-repair-0.4.9'
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
@@ -42,15 +42,15 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          test -f Folio-0.4.8-macOS-arm64.zip
-          unzip -t Folio-0.4.8-macOS-arm64.zip
-          shasum -a 256 Folio-0.4.8-macOS-arm64.zip > SHA256SUMS.txt
+          test -f Folio-0.4.9-macOS-arm64.zip
+          unzip -t Folio-0.4.9-macOS-arm64.zip
+          shasum -a 256 Folio-0.4.9-macOS-arm64.zip > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Folio-0.4.8-preview-macOS-27-arm64
+          name: Folio-0.4.9-preview-macOS-27-arm64
           path: |
-            dist/Folio-0.4.8-macOS-arm64.zip
+            dist/Folio-0.4.9-macOS-arm64.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -67,7 +67,7 @@ jobs:
         with:
           name: EPUBCheck-diagnostic-helper-macOS-27
           path: |
-            dist/Folio-0.4.8-macOS-arm64.zip
+            dist/Folio-0.4.9-macOS-arm64.zip
             build/EPUBCheckVerification/
           if-no-files-found: warn
           retention-days: 2
@@ -75,12 +75,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Folio-0.4.8-layout-macOS-27
+          name: Folio-0.4.9-layout-macOS-27
           path: build/LayoutSnapshots/*.png
           if-no-files-found: warn
           retention-days: 14
   macos-26-regression:
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/stable-validation-0.4.8-r2'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/epub-repair-0.4.9'
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -118,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Folio-0.4.8-layout-macOS-26
+          name: Folio-0.4.9-layout-macOS-26
           path: build/LayoutSnapshots/*.png
           if-no-files-found: warn
           retention-days: 14

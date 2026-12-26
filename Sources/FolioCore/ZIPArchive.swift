@@ -370,3 +370,80 @@ private func deflateRaw(_ data: Data) throws -> Data {
     result.count = Int(stream.total_out)
     return result
 }
+
+extension ZIPArchive {
+    /// Rewrite a single ZIP member without re-encoding unrelated members. Preserve
+    /// timestamps, attributes, extras, archive/entry comments, directory records,
+    /// compression method and local record order. Validate both sides completely.
+    static func replacingMember(in data: Data, path: String, with replacement: Data) throws -> Data {
+        let original = try ZIPArchive(data: data, cancellable: true)
+        guard path != "mimetype", original.entries[path] != nil,
+              original.entries["mimetype"] == Data("application/epub+zip".utf8),
+              replacement.count <= maximumEntrySize else { throw ZIPError.invalid("исправляемый ресурс") }
+        let bytes = [UInt8](data)
+        let lower = max(0, bytes.count - 22 - 65_535)
+        guard let end = stride(from: bytes.count - 22, through: lower, by: -1).first(where: {
+            read32(bytes, $0) == 0x06054b50 && $0 + 22 + Int(read16(bytes,$0+20)) == bytes.count
+        }) else { throw ZIPError.invalid("каталог ZIP") }
+        let directory = Int(read32(bytes,end+16))
+        var cursor = directory
+        struct Entry { let center: Int; let local: Int; let name: String }
+        var records: [Entry] = []
+        for _ in 0..<Int(read16(bytes,end+10)) {
+            let nameLength = Int(read16(bytes,cursor+28))
+            let name = try decodeName(Array(bytes[(cursor+46)..<(cursor+46+nameLength)]), utf8Required: read16(bytes,cursor+8)&0x800 != 0)
+            records.append(Entry(center:cursor,local:Int(read32(bytes,cursor+42)),name:name))
+            cursor += 46 + nameLength + Int(read16(bytes,cursor+30)) + Int(read16(bytes,cursor+32))
+        }
+        guard let member = records.first(where: { $0.name == path }),
+              let mime = records.first(where: { $0.name == "mimetype" }), mime.local == 0,
+              read16(bytes,mime.local+8) == 0, read16(bytes,mime.local+28) == 0 else { throw ZIPError.invalid("структура ZIP") }
+        let c = member.center, l = member.local
+        let flags = read16(bytes,c+8), method = read16(bytes,c+10)
+        // Preserve only known metadata-only extras on the edited record.
+        func extrasAreMetadata(start: Int, count: Int) -> Bool {
+            var pos = start
+            while pos < start + count {
+                let id = read16(bytes,pos)
+                guard [UInt16(0x5455),0x7875,0x000a,0x7075,0x6375].contains(id) else { return false }
+                pos += 4 + Int(read16(bytes,pos+2))
+            }
+            return true
+        }
+        guard extrasAreMetadata(start:c+46+Int(read16(bytes,c+28)),count:Int(read16(bytes,c+30))),
+              extrasAreMetadata(start:l+30+Int(read16(bytes,l+26)),count:Int(read16(bytes,l+28))) else {
+            throw ZIPError.unsupported("формат записи ZIP для автоматического исправления")
+        }
+        let start = l + 30 + Int(read16(bytes,l+26)) + Int(read16(bytes,l+28))
+        let finish = start + Int(read32(bytes,c+20))
+        let packed = method == 0 ? replacement : try deflateRaw(replacement)
+        let delta = packed.count - (finish-start)
+        guard data.count + delta <= maximumArchiveSize else { throw ZIPError.limit }
+        var output = data
+        func put(_ value: UInt32, at offset: Int) {
+            var encoded = Data(); append32(value,to:&encoded)
+            output.replaceSubrange(offset..<(offset+4),with:encoded)
+        }
+        if flags & 8 == 0 || read32(bytes,l+14) != 0 { put(crc(replacement),at:l+14) }
+        if flags & 8 == 0 || read32(bytes,l+18) != 0 { put(UInt32(packed.count),at:l+18) }
+        if flags & 8 == 0 || read32(bytes,l+22) != 0 { put(UInt32(replacement.count),at:l+22) }
+        if flags & 8 != 0 {
+            // The input decoder verified descriptor bounds, signature and values.
+            let descriptor = read32(bytes,finish) == 0x08074b50 ? finish+4 : finish
+            put(crc(replacement),at:descriptor)
+            put(UInt32(packed.count),at:descriptor+4)
+            put(UInt32(replacement.count),at:descriptor+8)
+        }
+        put(crc(replacement),at:c+16)
+        put(UInt32(packed.count),at:c+20)
+        put(UInt32(replacement.count),at:c+24)
+        for record in records where record.local >= finish {
+            put(UInt32(record.local+delta),at:record.center+42)
+        }
+        put(UInt32(directory+delta),at:end+16)
+        output.replaceSubrange(start..<finish,with:packed)
+        var expected = original.entries; expected[path] = replacement
+        guard try ZIPArchive(data: output, cancellable: true).entries == expected else { throw ZIPError.invalid("перепроверка исправленного ZIP") }
+        return output
+    }
+}
