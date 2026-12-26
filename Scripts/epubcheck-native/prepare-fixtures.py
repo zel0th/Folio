@@ -1,6 +1,8 @@
 from pathlib import Path
 import zipfile, random, shutil, json, hashlib, sys
 root=Path('upstream-epubcheck/src/test/resources')
+# A fresh staging directory has no fixture output directory yet.
+Path('fixtures').mkdir(exist_ok=True)
 cases=[]
 dirs=sorted(p.parent for p in root.rglob('mimetype') if (p.parent/'META-INF/container.xml').is_file())
 for d in dirs:
