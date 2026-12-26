@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Folio is maintained as an independent open-source project. Security reports should target the latest published release or preview (currently **0.4.6**). Earlier versions are assessed on a best-effort basis; please first check whether the issue also affects the current version. Preview builds are not Apple-notarized. There is no guaranteed response or patch schedule and no paid bug bounty.
+Folio is maintained as an independent open-source project. Security reports should target the latest published release or preview (currently **0.4.7**). Earlier versions are assessed on a best-effort basis; please first check whether the issue also affects the current version. Preview builds are not Apple-notarized. There is no guaranteed response or patch schedule and no paid bug bounty.
 
 ## Reporting a vulnerability privately
 
@@ -12,6 +12,6 @@ The maintainer will assess reports on a best-effort basis and coordinate remedia
 
 ## Русский
 
-Сообщайте об уязвимостях в последнем опубликованном выпуске или предварительной версии (сейчас **0.4.6**). Для прежних версий поддержка по мере возможности. Сборки предварительных выпусков не нотариализованы Apple; фиксированный срок ответа, исправления или вознаграждение не обещаются.
+Сообщайте об уязвимостях в последнем опубликованном выпуске или предварительной версии (сейчас **0.4.7**). Для прежних версий поддержка по мере возможности. Сборки предварительных выпусков не нотариализованы Apple; фиксированный срок ответа, исправления или вознаграждение не обещаются.
 
 Используйте [раздел GitHub Security Advisories](https://github.com/zel0th/Folio/security/advisories) → **Report a vulnerability**. Конфиденциальное информирование включено. Укажите версию приложения и macOS, минимальный воспроизводимый пример на несекретных данных, ожидаемое и фактическое поведение и возможные последствия. Не публикуйте детали эксплуатации, пароли, ключи API или личные файлы в открытых Issues. Обычные ошибки отправляйте через Issues. Обсуждение и согласование раскрытия ведутся в приватном advisory.
