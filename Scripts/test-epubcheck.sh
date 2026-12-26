@@ -89,10 +89,15 @@ before = fixture.read_bytes()
 env = os.environ.copy()
 env.update({"CFFIXED_USER_HOME": str(root/"Home"), "TMPDIR": str(root/"Tmp")+"/"})
 for launch in (1, 2):
-    run = subprocess.run([str(executable), str(resources), str(fixture), "-ApplePersistenceIgnoreState", "YES",
-                          "-NSQuitAlwaysKeepsWindows", "NO", "-NSShouldRestoreWindows", "NO"],
-                         env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=195)
-    print(f"Native UI process launch {launch}/2:\n{run.stdout}", flush=True)
+    print(f"START native UI process launch {launch}/2", flush=True)
+    try:
+        run = subprocess.run([str(executable), str(resources), str(fixture), "-ApplePersistenceIgnoreState", "YES",
+                              "-NSQuitAlwaysKeepsWindows", "NO", "-NSShouldRestoreWindows", "NO"],
+                             env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=195)
+    except subprocess.TimeoutExpired as e:
+        print(f"TIMEOUT native UI launch {launch}: {e.stdout!r}", flush=True)
+        raise
+    print(run.stdout, flush=True)
     if run.returncode != 0 or run.stdout.count("PASS native validation action ") != 4:
         raise SystemExit("Native repeated-button validation failed or did not run all four clicks")
     assert fixture.read_bytes() == before

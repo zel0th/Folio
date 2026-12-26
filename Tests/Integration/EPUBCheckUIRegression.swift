@@ -7,14 +7,19 @@ import Darwin
 @main
 @MainActor
 private struct EPUBCheckUIRegressionApp: App {
-    @StateObject private var driver = EPUBCheckUIDriver()
+    @NSApplicationDelegateAdaptor(EPUBCheckUIRegressionDelegate.self) private var delegate
+    @StateObject private var driver: EPUBCheckUIDriver
 
     init() {
         setbuf(stdout, nil)
+        print("START EPUBCheck UI: initializing native fixture, bundle=\(Bundle.main.bundleIdentifier ?? "none")")
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
             fputs("FAIL EPUBCheck UI: watchdog expired\n", stderr)
             exit(2)
         }
+        let driver = EPUBCheckUIDriver()
+        _driver = StateObject(wrappedValue: driver)
+        print("START EPUBCheck UI: initialized fixture")
     }
 
     var body: some Scene {
@@ -28,7 +33,20 @@ private struct EPUBCheckUIRegressionApp: App {
             .background(ValidationWindowCapture(driver: driver))
         }
         .defaultSize(width: 475, height: 680)
+        .defaultLaunchBehavior(.presented)
     }
+}
+
+@MainActor
+private final class EPUBCheckUIRegressionDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        print("START EPUBCheck UI: applicationWillFinishLaunching")
+        NSApp.setActivationPolicy(.regular)
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        print("START EPUBCheck UI: applicationDidFinishLaunching windows=\(NSApp.windows.count)")
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 @MainActor
@@ -68,12 +86,13 @@ private final class EPUBCheckUIDriver: ObservableObject {
     func start(_ window: NSWindow) {
         guard !started else { return }
         started = true
-        NSApp.setActivationPolicy(.regular)
+        print("START EPUBCheck UI: captured native window")
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         Task { @MainActor in
             do {
                 for index in 0..<4 {
+                    print("START EPUBCheck UI: click cycle \(index + 1)")
                     if index == 2 {
                         // Recreate the entire validation view and its model.
                         model = EPUBCheckModel(runner: runner)
@@ -82,6 +101,7 @@ private final class EPUBCheckUIDriver: ObservableObject {
                     try await settle(window)
                     let before = model.lastCheckedAt
                     let button = try await actionButton(window)
+                    print("START EPUBCheck UI: native button found, enabled=\(button.isEnabled)")
                     guard button.isEnabled else { throw failure("button disabled before click \(index)") }
                     button.scrollToVisible(button.bounds)
                     try await settle(window)
@@ -90,6 +110,7 @@ private final class EPUBCheckUIDriver: ObservableObject {
                         // position in the test window; exercise hit testing,
                         // not a direct call to the validation model.
                         let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                        print("START EPUBCheck UI: posting native mouse events at \(point)")
                         let time = ProcessInfo.processInfo.systemUptime
                         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                             guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
@@ -109,8 +130,10 @@ private final class EPUBCheckUIDriver: ObservableObject {
                         }
                     } else {
                         // Also exercise AppKit's target/action path directly.
+                        print("START EPUBCheck UI: performing native action")
                         button.performClick(nil)
                     }
+                    print("START EPUBCheck UI: action returned running=\(model.isRunning)")
                     guard model.isRunning || model.lastCheckedAt.map({ stamp in before.map { stamp > $0 } ?? true }) == true else {
                         throw failure("button did not initiate validation \(index)")
                     }
