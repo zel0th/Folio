@@ -205,13 +205,18 @@ private final class EPUBCheckUIDriver: ObservableObject {
         // Same user-visible full-check control, under the real scrolling inspector.
         try await click(window, id: "library-epubcheck")
         try await wait("initial repair report") { self.model.result != nil && !self.model.isRunning }
-        guard let report = model.result, report.summary.nError == 4 else { throw failure("repair fixture diagnostics differ") }
+        guard let report = model.result, report.summary.nError == 4,
+              let quote = report.messages.first(where: { $0.ID == "RSC-005" && $0.locations?.contains(where: { $0.line == 4 }) == true }),
+              let quoteLocation = quote.locations?.first(where: { $0.line == 4 }),
+              let unrelated = report.messages.first(where: { $0.ID == "RSC-005" && $0.locations?.contains(where: { $0.line == 6 }) == true }),
+              let unrelatedLocation = unrelated.locations?.first(where: { $0.line == 6 }) else { throw failure("repair fixture diagnostics differ") }
+        print("START repair gate: quoting line 4, deliberately unsupported RSC-005 at line 6")
         try await settle(window)
         // A visible footer source action must route a real resource request to the
         // library scene; using another store exercises BookEditor navigation.
         try await click(window, id: "library-repair-footer-source")
         try await wait("footer source request") { self.sourceRequest != nil }
-        guard let requested = sourceRequest, requested.url == book, requested.sourcePath != nil else { throw failure("invalid source request") }
+        guard let requested = sourceRequest, requested.url == book, requested.sourcePath == quoteLocation.path, requested.sourceLine == 4 else { throw failure("invalid source request") }
         let editorStore = LibraryStore(loadLibrary: false)
         editorStore.openDocument(requested)
         guard editorStore.editor?.selectedResource == requested.sourcePath,
@@ -219,13 +224,19 @@ private final class EPUBCheckUIDriver: ObservableObject {
         editorStore.editor = nil
         sourceRequest = nil
         // Exercise the previously unresponsive controls in the actual report.
-        try await click(window, id: "library-repair-source", scroll: true)
-        try await wait("row source request") { self.sourceRequest?.sourcePath != nil }
+        try await click(window, id: libraryDiagnosticActionID("library-repair-source", issue: quote, location: quoteLocation), scroll: true)
+        try await wait("row source request") { self.sourceRequest?.sourcePath == quoteLocation.path && self.sourceRequest?.sourceLine == 4 }
         sourceRequest = nil
-        try await click(window, id: "library-repair-preview", scroll: true)
+        // The first report entry is an unsupported attribute at line 6.
+        // Click it too: refusal is intentional, visible, and must not write.
+        try await click(window, id: libraryDiagnosticActionID("library-repair-preview", issue: unrelated, location: unrelatedLocation), scroll: true)
+        try await wait("unsafe preview refusal") { self.session.repair.error != nil && !self.session.repair.busy }
+        guard session.repair.preview == nil, try Data(contentsOf: book) == bytes else { throw failure("unsupported diagnostic changed original") }
+        print("PASS native unsupported diagnostic refused without writing")
+        try await click(window, id: libraryDiagnosticActionID("library-repair-preview", issue: quote, location: quoteLocation), scroll: true)
         try await wait("row preview started/completed") { self.session.repair.busy || self.session.repair.preview != nil || self.session.repair.error != nil }
         try await wait("row preview completed") { !self.session.repair.busy }
-        guard session.repair.preview != nil, try Data(contentsOf: book) == bytes else { throw failure("row preview did not verify unchanged original: \(session.repair.error ?? "none")") }
+        guard session.repair.preview?.removed == 2, try Data(contentsOf: book) == bytes else { throw failure("row preview did not verify unchanged original: \(session.repair.error ?? "none")") }
         try await click(window, id: "library-repair-discard")
         try await wait("discard") { self.session.repair.preview == nil }
         // The large explicit action must also work after a resize and after a
@@ -234,7 +245,7 @@ private final class EPUBCheckUIDriver: ObservableObject {
         try await settle(window)
         try await click(window, id: "library-repair-start")
         try await wait("repair preview") { self.session.repair.preview != nil || self.session.repair.error != nil }
-        guard let preview = session.repair.preview, preview.removed > 0,
+        guard let preview = session.repair.preview, preview.removed == 2,
               try Data(contentsOf: book) == bytes else { throw failure("fixed repair action did not preview: \(session.repair.error ?? "none")") }
         try await click(window, id: "library-repair-apply")
         try await wait("apply confirmation sheet") { window.attachedSheet != nil }
@@ -251,7 +262,7 @@ private final class EPUBCheckUIDriver: ObservableObject {
         try await clickButton(nextSheet, confirm, scroll: false)
         try await wait("apply/recheck") { !self.session.repair.applying && !self.model.isRunning && self.session.repair.backup != nil && self.model.result != nil }
         guard let backup = session.repair.backup, let after = model.result,
-              after.summary.nError < report.summary.nError,
+              after.summary.nError == 2,
               try Data(contentsOf: backup) == bytes,
               try Data(contentsOf: book) == preview.candidate.archive else { throw failure("confirmed apply/backup/recheck failed") }
         print("PASS native repair actual clicks; source exact, verified preview, confirmed apply, backup, fresh report")

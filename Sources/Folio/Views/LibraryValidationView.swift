@@ -269,7 +269,7 @@ struct LibraryValidationView: View {
 
     @ViewBuilder private func diagnosticActions(_ result: EPUBCheckResult, _ item: EPUBCheckResult.Message,
                                                _ location: EPUBCheckResult.Message.Location, _ path: String) -> some View {
-        LibraryNativeActionButton(title: L("Открыть исходный код"), identifier: "library-repair-source", enabled: repairActionsEnabled) {
+        LibraryNativeActionButton(title: L("Открыть исходный код"), identifier: libraryDiagnosticActionID("library-repair-source", issue: item, location: location), enabled: repairActionsEnabled) {
             guard sameBookURL(store.selection, result.url), LibraryValidationStamp.read(result.url) == result.stamp else {
                 standard.refresh(); store.errorMessage = L("Файл изменён. Повторите проверку."); return
             }
@@ -277,7 +277,7 @@ struct LibraryValidationView: View {
                                        sourcePath: path, sourceLine: location.line, sourceColumn: location.column))
         }.fixedSize()
         if ["RSC-005", "RSC-012"].contains(item.ID), (location.line ?? 0) > 0 {
-            LibraryNativeActionButton(title: L("Проверить исправление"), identifier: "library-repair-preview", enabled: repairActionsEnabled) {
+            LibraryNativeActionButton(title: L("Проверить исправление"), identifier: libraryDiagnosticActionID("library-repair-preview", issue: item, location: location), enabled: repairActionsEnabled) {
                 guard sameBookURL(store.selection, result.url) else { return }
                 repair.prepare(report: result, issue: item, location: location)
             }.fixedSize()
@@ -414,6 +414,13 @@ struct LibraryFullValidationButton: View {
         }
         .fixedSize()
     }
+}
+
+/// Each visible report button has the diagnostic's precise identity. This also
+/// allows the native regression to activate a specific, known location rather
+/// than silently treating whichever error EPUBCheck listed first as repairable.
+func libraryDiagnosticActionID(_ prefix: String, issue: EPUBCheckResult.Message, location: EPUBCheckResult.Message.Location) -> String {
+    "\(prefix):\(issue.ID):\(location.path ?? ""):\(location.line ?? 0):\(location.column ?? 0)"
 }
 
 /// The button itself retains its action, independent of the lifetime of a

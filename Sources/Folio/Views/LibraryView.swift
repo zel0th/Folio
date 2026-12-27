@@ -804,8 +804,17 @@ private struct LibraryRepairChoice {
                 return Self(issue: item, location: loc)
             }
         }
-        // Make the first likely repair available immediately, retain all other
-        // diagnosed locations for manual source jumps.
-        return values.filter(\.canRepair) + values.filter { !$0.canRepair }
+        // EPUBCheck reports are not necessarily in document order. Prefer
+        // eligible positions, then source order, so an earlier blockquote
+        // issue is not hidden behind a later unsupported RSC-005 attribute.
+        // Eligibility is only a candidate, never a promise of a safe repair.
+        let ordered = values.sorted { a, b in
+            if a.canRepair != b.canRepair { return a.canRepair }
+            if a.location.path != b.location.path { return (a.location.path ?? "") < (b.location.path ?? "") }
+            if a.location.line != b.location.line { return (a.location.line ?? Int.max) < (b.location.line ?? Int.max) }
+            if a.location.column != b.location.column { return (a.location.column ?? Int.max) < (b.location.column ?? Int.max) }
+            return a.issue.ID < b.issue.ID
+        }
+        return ordered
     }
 }
