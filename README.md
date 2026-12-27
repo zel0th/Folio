@@ -1,14 +1,16 @@
 # Folio
 
-**Текущая проверенная предварительная версия / Current verified preview: 0.4.9 (build 15)** · Apple Silicon · macOS 14+
+**Текущая проверенная предварительная версия / Current verified preview: 0.4.10 (build 17)** · Apple Silicon · macOS 14+
 
-[Скачать / Download release v0.4.9](https://github.com/zel0th/Folio/releases/tag/v0.4.9) · [Исходники этой сборки / Exact release source](https://github.com/zel0th/Folio/tree/1dada599aed2574fd533b204cce041860eb553c2)
+[Скачать / Download release v0.4.10](https://github.com/zel0th/Folio/releases/tag/v0.4.10) · [Исходники этой сборки / Exact release source](https://github.com/zel0th/Folio/tree/134684f61bc4cf5a6147f84c40b8bb4d7b23034c)
 
 Библиотека, читалка и редактор EPUB 2/3: полнотекстовый поиск, сохранение позиции чтения, быстрый просмотр дубликатов, экспорт Markdown и встроенный нативный EPUBCheck 5.4.0 без отдельной Java/JRE.
 
 Native EPUB 2/3 library, reader and editor with full-text search, reading-position persistence, paged duplicate review, Markdown export and bundled native EPUBCheck 5.4.0 (no separate Java/JRE).
 
-**Новое в 0.4.9 / New in 0.4.9:** переход из отчёта EPUBCheck к XHTML и строке ошибки, предварительный просмотр ограниченных исправлений RSC-005 и RSC-012, полная проверка до и после, резервная копия и применение только по явной команде. Неоднозначные случаи остаются для ручного редактирования. / Jump to the source location, preview narrowly supported RSC-005 and RSC-012 repairs, validate before and after, keep a verified backup, and apply only with explicit confirmation. Ambiguous cases remain manual. [Native macOS 26 and 27 CI](https://github.com/zel0th/Folio/actions/runs/51967276184) passed: 33 repair assertions, 471/471 matching validator reports and native repair workflows on synthetic books.
+**Новое в 0.4.10 / New in 0.4.10:** закреплённые нативные кнопки исправления, открытия исходника и применения, выбор замечания по строке и подтверждение с предпросмотром. [Нативные тесты macOS 26 и 27 / Native CI](https://github.com/zel0th/Folio/actions/runs/52038614675): реальные нажатия в полном окне библиотеки, отказ от неподдерживаемой ошибки без записи, предпросмотр, подтверждение, резервная копия и повторный отчёт. / Fixed native repair, source and apply controls, source-location diagnostic selection and explicit confirmation with preview. Native mouse-event tests verified both OS versions, on synthetic EPUBs only.
+
+**В 0.4.9 / In 0.4.9:** переход из отчёта EPUBCheck к XHTML и строке ошибки, предварительный просмотр ограниченных исправлений RSC-005 и RSC-012, полная проверка до и после, резервная копия и применение только по явной команде. Неоднозначные случаи остаются для ручного редактирования. / Jump to the source location, preview narrowly supported RSC-005 and RSC-012 repairs, validate before and after, keep a verified backup, and apply only with explicit confirmation. Ambiguous cases remain manual. [Native macOS 26 and 27 CI](https://github.com/zel0th/Folio/actions/runs/51967276184) passed: 33 repair assertions, 471/471 matching validator reports and native repair workflows on synthetic books.
 
 В 0.4.8 (сборка 14) состояние проверки принадлежит окну библиотеки; кнопка закреплена внизу инспектора, доступны прогресс и отмена. Время выполнения и завершения процесса EPUBCheck ограничено. / 0.4.8 (build 14) moves validation state to the library window, fixes the action in the inspector footer, and bounds the validator process and its termination.
 
