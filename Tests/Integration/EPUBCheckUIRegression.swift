@@ -58,7 +58,7 @@ private struct ValidationInspectorHost: View {
     @ObservedObject var driver: EPUBCheckUIDriver
 
     var body: some View {
-        LibraryView(validationSession: driver.session)
+        LibraryView(validationSession: driver.session, sourceRequestHandler: { driver.sourceRequest = $0 })
             .environmentObject(driver.store)
             .environmentObject(AppPreferences.shared)
             .frame(minWidth: 980, minHeight: 650)
@@ -71,6 +71,8 @@ private final class EPUBCheckUIDriver: ObservableObject {
     let store: LibraryStore
     let directory: URL
     private var original: [URL: Data] = [:]
+    var sourceRequest: BookOpenRequest?
+    private var repairMode: Bool { CommandLine.arguments.contains("--repair-actions") }
     private var started = false
     private var model: EPUBCheckModel { session.standard }
 
@@ -97,7 +99,7 @@ private final class EPUBCheckUIDriver: ObservableObject {
         Task { @MainActor in
             do {
                 let catalog = await LibraryCatalogCache.shared.scan(directory)
-                guard catalog.failures.isEmpty, catalog.books.count >= 2 else { throw failure("native library fixture catalog failed") }
+                guard catalog.failures.isEmpty, catalog.books.count >= (repairMode ? 1 : 2) else { throw failure("native library fixture catalog failed") }
                 for book in catalog.books { original[book.id] = try Data(contentsOf: book.id) }
                 let expanded = catalog.books.enumerated().map { index, book -> BookItem in
                     var metadata = book.metadata
@@ -109,6 +111,11 @@ private final class EPUBCheckUIDriver: ObservableObject {
                 store.books = expanded
                 store.selection = expanded[0].id
                 try await settle(window)
+                if repairMode {
+                    try await repairActions(window, book: expanded[0].id)
+                    print("PASS native repair controls: physical source, preview, discard and confirmed apply clicks")
+                    exit(0)
+                }
                 for index in 0..<6 {
                     print("START EPUBCheck UI: full library click cycle \(index + 1)")
                     if index == 1 { window.setContentSize(NSSize(width: 1000, height: 680)) }
@@ -193,16 +200,105 @@ private final class EPUBCheckUIDriver: ObservableObject {
         }
     }
 
+    private func repairActions(_ window: NSWindow, book: URL) async throws {
+        guard let bytes = original[book] else { throw failure("missing fixture bytes") }
+        // Same user-visible full-check control, under the real scrolling inspector.
+        try await click(window, id: "library-epubcheck")
+        try await wait("initial repair report") { self.model.result != nil && !self.model.isRunning }
+        guard let report = model.result, report.summary.nError == 4 else { throw failure("repair fixture diagnostics differ") }
+        try await settle(window)
+        // A visible footer source action must route a real resource request to the
+        // library scene; using another store exercises BookEditor navigation.
+        try await click(window, id: "library-repair-footer-source")
+        try await wait("footer source request") { self.sourceRequest != nil }
+        guard let requested = sourceRequest, requested.url == book, requested.sourcePath != nil else { throw failure("invalid source request") }
+        let editorStore = LibraryStore(loadLibrary: false)
+        editorStore.openDocument(requested)
+        guard editorStore.editor?.selectedResource == requested.sourcePath,
+              editorStore.editor?.sourceJumpLine == requested.sourceLine else { throw failure("source click did not select exact resource/line") }
+        editorStore.editor = nil
+        sourceRequest = nil
+        // Exercise the previously unresponsive controls in the actual report.
+        try await click(window, id: "library-repair-source", scroll: true)
+        try await wait("row source request") { self.sourceRequest?.sourcePath != nil }
+        sourceRequest = nil
+        try await click(window, id: "library-repair-preview", scroll: true)
+        try await wait("row preview started/completed") { self.session.repair.busy || self.session.repair.preview != nil || self.session.repair.error != nil }
+        try await wait("row preview completed") { !self.session.repair.busy }
+        guard session.repair.preview != nil, try Data(contentsOf: book) == bytes else { throw failure("row preview did not verify unchanged original: \(session.repair.error ?? "none")") }
+        try await click(window, id: "library-repair-discard")
+        try await wait("discard") { self.session.repair.preview == nil }
+        // The large explicit action must also work after a resize and after a
+        // report/preview has populated the inspector; no scroll necessary.
+        window.setContentSize(NSSize(width: 1000, height: 680))
+        try await settle(window)
+        try await click(window, id: "library-repair-start")
+        try await wait("repair preview") { self.session.repair.preview != nil || self.session.repair.error != nil }
+        guard let preview = session.repair.preview, preview.removed > 0,
+              try Data(contentsOf: book) == bytes else { throw failure("fixed repair action did not preview: \(session.repair.error ?? "none")") }
+        try await click(window, id: "library-repair-apply")
+        try await wait("apply confirmation sheet") { window.attachedSheet != nil }
+        guard let sheet = window.attachedSheet else { throw failure("confirmation missing") }
+        let dismiss = try await actionButton(sheet, id: nil, title: L("Отмена"))
+        try await clickButton(sheet, dismiss, scroll: false)
+        try await wait("cancel confirmation") { window.attachedSheet == nil }
+        guard session.repair.preview?.stagedFingerprint == preview.stagedFingerprint,
+              try Data(contentsOf: book) == bytes else { throw failure("cancelled confirmation changed original") }
+        try await click(window, id: "library-repair-apply")
+        try await wait("second apply confirmation sheet") { window.attachedSheet != nil }
+        guard let nextSheet = window.attachedSheet else { throw failure("second confirmation missing") }
+        let confirm = try await actionButton(nextSheet, id: nil, title: L("Применить исправление"))
+        try await clickButton(nextSheet, confirm, scroll: false)
+        try await wait("apply/recheck") { !self.session.repair.applying && !self.model.isRunning && self.session.repair.backup != nil && self.model.result != nil }
+        guard let backup = session.repair.backup, let after = model.result,
+              after.summary.nError < report.summary.nError,
+              try Data(contentsOf: backup) == bytes,
+              try Data(contentsOf: book) == preview.candidate.archive else { throw failure("confirmed apply/backup/recheck failed") }
+        print("PASS native repair actual clicks; source exact, verified preview, confirmed apply, backup, fresh report")
+    }
+
+    private func wait(_ label: String, _ condition: () -> Bool) async throws {
+        for _ in 0..<600 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw failure("timed out: \(label)")
+    }
+
+    private func click(_ window: NSWindow, id: String, scroll: Bool = false) async throws {
+        let button = try await actionButton(window, id: id)
+        try await clickButton(window, button, scroll: scroll)
+    }
+
+    private func clickButton(_ window: NSWindow, _ button: NSButton, scroll: Bool) async throws {
+        if scroll {
+            _ = button.scrollToVisible(button.bounds)
+            try await settle(window)
+        }
+        guard button.isEnabled, button.window === window, !button.isHiddenOrHasHiddenAncestor,
+              button.visibleRect.contains(NSPoint(x: button.bounds.midX, y: button.bounds.midY)) else {
+            throw failure("repair control not visible/enabled: \(button.title)")
+        }
+        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1) else { throw failure("could not create repair click") }
+            NSApp.postEvent(event, atStart: false)
+        }
+        try await settle(window)
+    }
+
     private func settle(_ window: NSWindow) async throws {
         try await Task.sleep(nanoseconds: 250_000_000)
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
     }
 
-    private func actionButton(_ window: NSWindow) async throws -> NSButton {
+    private func actionButton(_ window: NSWindow, id: String? = "library-epubcheck", title: String? = nil) async throws -> NSButton {
         func find(_ view: NSView?) -> NSButton? {
             guard let view else { return nil }
-            if let button = view as? NSButton, button.accessibilityIdentifier() == "library-epubcheck" {
+            if let button = view as? NSButton, (id != nil && button.accessibilityIdentifier() == id) || (title != nil && button.title == title) {
                 return button
             }
             for child in view.subviews {

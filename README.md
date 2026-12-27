@@ -1,16 +1,18 @@
 # Folio
 
-Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия разработки **0.4.9 (сборка 15)**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
+Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия разработки **0.4.10 (сборка 16)**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
 
-Проверочная сборка 0.4.9 добавляет исправление замечаний EPUBCheck через предпросмотр, контрольную проверку и резервную копию. Нативный прогон ещё не завершён; ветка `codex/epub-repair-0.4.9`. Предыдущая проверенная сборка: [0.4.8 (14)](https://github.com/zel0th/Folio/releases/tag/v0.4.8). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
+Проверочная сборка 0.4.10 выносит исправление замечаний EPUBCheck в постоянно видимую панель с нативными кнопками. Нативный прогон ещё не завершён; ветка `codex/repair-controls-0.4.10`. Предыдущая проверенная сборка: [0.4.9 (15)](https://github.com/zel0th/Folio/releases/tag/v0.4.9). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
 
 ## English overview
+
+Development preview 0.4.10 (16) moves EPUBCheck repair controls into the fixed inspector footer, with diagnostic selection, manual source navigation and explicit confirmation after verified preview. Native testing is pending. Latest verified release: [0.4.9](https://github.com/zel0th/Folio/releases/tag/v0.4.9).
 
 Folio is a native macOS EPUB library, reader and editor for Apple silicon (macOS 14+). It supports in-place EPUB editing, reading positions, local full-text search, annotation export to Markdown, bounded duplicate review, and offline EPUBCheck 5.4.0 standards validation compiled ahead of time to a bundled Apple silicon native helper. No Java launcher, JVM installation, or JRE is distributed inside Folio.app. Releases are ad hoc signed, not Apple-notarized. Download the latest preview from [GitHub Releases](https://github.com/zel0th/Folio/releases); keep the included third-party sources and notices when redistributing.
 
 ## Начало работы
 
-1. Распакуйте `Folio-0.4.9-macOS-arm64.zip` и перенесите `Folio.app` в «Программы».
+1. Распакуйте `Folio-0.4.10-macOS-arm64.zip` и перенесите `Folio.app` в «Программы».
 2. Выберите папку библиотеки. Приложение читает EPUB прямо в ней; вложенные папки не сканируются.
 3. Добавьте книги через «Файл → Добавить EPUB…» (`⌘O`). Импорт копирует файлы, сохраняя исходники.
 4. Выберите книгу и нажмите «Читать» или «Редактировать». Она откроется в отдельной вкладке. `⌘T` создаёт новую вкладку библиотеки.
@@ -112,7 +114,7 @@ EPUB с DRM не редактируются. Конвертации PDF/FB2, с�
 ./Scripts/build-app.sh
 ```
 
-Результат: `build/Folio.app` и `dist/Folio-0.4.9-macOS-arm64.zip`. Архив содержит приложение, инструкцию, лицензию и полный исходный код в папке `Source`, без кешей и пользовательских книг. Каталог ThirdPartySources содержит соответствующие исходники EPUBCheck, GraalVM/OpenJDK и Saxon, лицензии остаются в приложении. При распространении сохраняйте этот каталог вместе с архивом. Скрипт сборки создаёт arm64-бинарник, значок и локальную подпись. Кеши компилятора находятся в `.build`.
+Результат: `build/Folio.app` и `dist/Folio-0.4.10-macOS-arm64.zip`. Архив содержит приложение, инструкцию, лицензию и полный исходный код в папке `Source`, без кешей и пользовательских книг. Каталог ThirdPartySources содержит соответствующие исходники EPUBCheck, GraalVM/OpenJDK и Saxon, лицензии остаются в приложении. При распространении сохраняйте этот каталог вместе с архивом. Скрипт сборки создаёт arm64-бинарник, значок и локальную подпись. Кеши компилятора находятся в `.build`.
 
 Автономные тесты работают и без XCTest: проверяются архивы EPUB, метаданные и обложки, форматирование, переименование и удаление ресурсов и ссылок, кэш и жизненный цикл окон, подсветка синтаксиса, переводы, независимые состояния редакторов, сохранение, резервные копии и защита от конфликтов. Для `swift test` нужен XCTest из полного Xcode. Сетевые проверки включаются отдельно: `FOLIO_NETWORK_TESTS=1 ./Scripts/test.sh`.
 

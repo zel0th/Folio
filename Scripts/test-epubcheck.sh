@@ -152,6 +152,18 @@ for launch in (1, 2):
         raise SystemExit("Native repeated-button validation failed or did not run all six actions")
     assert {p.name:p.read_bytes() for p in fixture.glob("*.epub")} == before
 print("PASS: 12 native full-library repeated-validation actions across two process launches", flush=True)
+# Dedicated disposable EPUB2 fixture containing the two reported repair classes.
+# Test actual controls, not just model invocation; no real user books.
+repair_dir = root / "RepairBooks"
+repair_dir.mkdir()
+repair_fixture = pathlib.Path.cwd() / ".build/regression/repair-fixture.epub"
+shutil.copy2(repair_fixture, repair_dir / "Repair fixture.epub")
+run = subprocess.run([str(executable), str(resources), str(repair_dir), "--repair-actions", "-ApplePersistenceIgnoreState", "YES",
+                      "-NSQuitAlwaysKeepsWindows", "NO", "-NSShouldRestoreWindows", "NO"],
+                     env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=195)
+print(run.stdout, flush=True)
+if run.returncode != 0 or "PASS native repair controls: physical source, preview, discard and confirmed apply clicks" not in run.stdout:
+    raise SystemExit("Native repair controls regression failed")
 PY
 
 # Repair regression uses its own synthetic copy and the same packaged checker.

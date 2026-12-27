@@ -43,9 +43,13 @@ struct LibraryValidationView: View {
     @ObservedObject var standard: EPUBCheckModel
     @ObservedObject var repair: LibraryRepairModel
     @EnvironmentObject private var store: LibraryStore
-    @Environment(\.openWindow) private var openWindow
+    let openSource: (BookOpenRequest) -> Void
     var showFullAction = true
     var onPreview: () -> Void = {}
+
+    private var repairActionsEnabled: Bool {
+        !repair.busy && !repair.applying && !standard.isRunning && !model.isValidating && !store.isBusy
+    }
     @State private var severityFilter: Filter = .all
     @State private var standardPage = 0
 
@@ -193,28 +197,11 @@ struct LibraryValidationView: View {
                                     Text("\(item.severity) · \(item.ID)")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(item.severity == "WARNING" ? Color.orange : (item.severity == "FATAL" || item.severity == "ERROR" ? Color.red : Color.secondary))
-                                    Text(item.message).font(.caption).textSelection(.enabled)
+                                    Text(item.message).font(.caption)
                                     ForEach(Array((item.locations ?? []).prefix(3).enumerated()), id: \.offset) { _, location in
-                                        Text(locationText(location)).font(.caption2.monospaced()).textSelection(.enabled)
+                                        Text(locationText(location)).font(.caption2.monospaced())
                                         if let path = location.path, !path.isEmpty {
-                                            HStack(spacing: 8) {
-                                                Button(L("Открыть исходный код")) {
-                                                    guard LibraryValidationStamp.read(result.url) == result.stamp else {
-                                                        standard.refresh(); return
-                                                    }
-                                                    openWindow(id: "book", value: BookOpenRequest(url: result.url, mode: "content",
-                                                        searchStamp: result.stamp, sourcePath: path, sourceLine: location.line, sourceColumn: location.column))
-                                                }
-                                                .accessibilityIdentifier("library-repair-source")
-                                                if ["RSC-005", "RSC-012"].contains(item.ID), (location.line ?? 0) > 0 {
-                                                    Button(L("Проверить исправление")) {
-                                                        repair.prepare(report: result, issue: item, location: location)
-                                                    }
-                                                    .accessibilityIdentifier("library-repair-preview")
-                                                }
-                                            }.buttonStyle(.borderless)
-                                            .font(.caption2)
-                                            .disabled(repair.busy || repair.applying || standard.isRunning || model.isValidating || store.isBusy)
+                                            VStack(alignment: .leading, spacing: 4) { diagnosticActions(result, item, location, path) }
                                         }
                                     }
                                     if let suggestion = item.suggestion { Text(suggestion).font(.caption2) }
@@ -272,13 +259,7 @@ struct LibraryValidationView: View {
                 if !store.canRepairBook(preview.source.url) {
                     Text(L("Закройте книгу во всех вкладках и завершите другие операции.")).font(.caption2).foregroundStyle(.orange)
                 }
-                HStack {
-                    Button(L("Применить исправление")) { confirmAndApply(preview) }.buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("library-repair-apply")
-                        .disabled(repair.applying || !store.canRepairBook(preview.source.url) || standard.isRunning || model.isValidating ||
-                                  LibraryValidationStamp.read(preview.source.url) != preview.source.stamp)
-                    Button(L("Отмена")) { repair.cancel() }.disabled(repair.applying)
-                }
+                Text(L("Используйте кнопку применения внизу панели.")).font(.caption2).foregroundStyle(.secondary)
             }
             .padding(8)
             .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
@@ -286,16 +267,21 @@ struct LibraryValidationView: View {
         }
     }
 
-    private func confirmAndApply(_ preview: LibraryRepairPreview) {
-        let alert = NSAlert()
-        alert.messageText = L("Применить проверенное исправление?")
-        alert.informativeText = L("Исходная книга будет заменена только после создания проверенной резервной копии.")
-        alert.addButton(withTitle: L("Применить исправление"))
-        alert.addButton(withTitle: L("Отмена"))
-        guard alert.runModal() == .alertFirstButtonReturn,
-              repair.preview?.stagedFingerprint == preview.stagedFingerprint,
-              sameBookURL(store.selection, preview.source.url) else { return }
-        repair.apply(store: store, quick: model, standard: standard)
+    @ViewBuilder private func diagnosticActions(_ result: EPUBCheckResult, _ item: EPUBCheckResult.Message,
+                                               _ location: EPUBCheckResult.Message.Location, _ path: String) -> some View {
+        LibraryNativeActionButton(title: L("Открыть исходный код"), identifier: "library-repair-source", enabled: repairActionsEnabled) {
+            guard sameBookURL(store.selection, result.url), LibraryValidationStamp.read(result.url) == result.stamp else {
+                standard.refresh(); store.errorMessage = L("Файл изменён. Повторите проверку."); return
+            }
+            openSource(BookOpenRequest(url: result.url, mode: "content", searchStamp: result.stamp,
+                                       sourcePath: path, sourceLine: location.line, sourceColumn: location.column))
+        }.fixedSize()
+        if ["RSC-005", "RSC-012"].contains(item.ID), (location.line ?? 0) > 0 {
+            LibraryNativeActionButton(title: L("Проверить исправление"), identifier: "library-repair-preview", enabled: repairActionsEnabled) {
+                guard sameBookURL(store.selection, result.url) else { return }
+                repair.prepare(report: result, issue: item, location: location)
+            }.fixedSize()
+        }
     }
 
     private func locationText(_ location: EPUBCheckResult.Message.Location) -> String {
@@ -418,7 +404,7 @@ struct LibraryFullValidationButton: View {
     @ObservedObject var repair: LibraryRepairModel
 
     var body: some View {
-        EPUBCheckActionButton(title: L("Полная проверка EPUB"),
+        LibraryNativeActionButton(title: L("Полная проверка EPUB"), identifier: "library-epubcheck", shortcut: "v",
                               enabled: !model.isValidating && !standard.isRunning && !repair.busy && !repair.applying) {
             guard !model.isValidating, !standard.isRunning, !repair.busy, !repair.applying else {
                 ValidationTrace.log.info("Full check ignored: a validation is already running")
@@ -433,20 +419,22 @@ struct LibraryFullValidationButton: View {
 /// The button itself retains its action, independent of the lifetime of a
 /// SwiftUI representable coordinator during inspector root replacements.
 @MainActor
-private struct EPUBCheckActionButton: NSViewRepresentable {
+struct LibraryNativeActionButton: NSViewRepresentable {
     let title: String
+    let identifier: String
+    var shortcut = ""
     let enabled: Bool
     let action: @MainActor () -> Void
 
     final class Control: NSButton {
         var invoke: (@MainActor () -> Void)?
         @objc func activateValidation(_ sender: NSButton) {
-            ValidationTrace.log.info("Full check control received action; enabled=\(self.isEnabled)")
+            ValidationTrace.log.info("Library control received action; enabled=\(self.isEnabled)")
             guard isEnabled else { return }
             invoke?()
         }
         override func mouseDown(with event: NSEvent) {
-            ValidationTrace.log.info("Full check control mouseDown; enabled=\(self.isEnabled)")
+            ValidationTrace.log.info("Library control mouseDown; enabled=\(self.isEnabled)")
             super.mouseDown(with: event)
         }
     }
@@ -455,9 +443,9 @@ private struct EPUBCheckActionButton: NSViewRepresentable {
         let button = Control(frame: .zero)
         button.bezelStyle = .rounded
         button.setButtonType(.momentaryPushIn)
-        button.keyEquivalent = "v"
+        button.keyEquivalent = shortcut
         button.keyEquivalentModifierMask = [.command, .shift]
-        button.setAccessibilityIdentifier("library-epubcheck")
+        button.setAccessibilityIdentifier(identifier)
         configure(button)
         return button
     }
@@ -466,12 +454,13 @@ private struct EPUBCheckActionButton: NSViewRepresentable {
 
     private func configure(_ button: Control) {
         button.invoke = action
+        button.setAccessibilityIdentifier(identifier)
         button.target = button
         button.action = #selector(Control.activateValidation(_:))
         if button.title != title { button.title = title }
         if button.isEnabled != enabled {
             button.isEnabled = enabled
-            ValidationTrace.log.info("Full check control enabled changed: \(enabled)")
+            ValidationTrace.log.info("Library control enabled changed: \(enabled)")
         }
     }
 }

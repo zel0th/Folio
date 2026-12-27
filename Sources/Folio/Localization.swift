@@ -72,6 +72,9 @@ enum FolioLocalization {
 Закройте книгу во всех вкладках и завершите другие операции.|Close this book in every tab and finish other operations.|Schließen Sie dieses Buch in allen Tabs und beenden Sie andere Vorgänge.|Fermez ce livre dans tous les onglets et terminez les autres opérations.|Cierre el libro en todas las pestañas y termine las demás operaciones.
 Ресурс недоступен для редактирования или файл изменён.|Resource is not editable or the file has changed.|Die Ressource ist nicht bearbeitbar oder die Datei wurde geändert.|La ressource n’est pas modifiable ou le fichier a changé.|El recurso no es editable o el archivo ha cambiado.
 Открыть исходный код|Open source code|Quelltext öffnen|Ouvrir le code source|Abrir código fuente
+Исправить ошибки|Repair errors|Fehler korrigieren|Corriger les erreurs|Corregir errores
+Замечание|Issue|Meldung|Problème|Incidencia
+Используйте кнопку применения внизу панели.|Use the apply button at the bottom of the inspector.|Verwenden Sie die Schaltfläche unten im Inspektor.|Utilisez le bouton d’application en bas de l’inspecteur.|Use el botón de aplicación al pie del inspector.
 Проверить исправление|Check repair|Korrektur prüfen|Vérifier la correction|Verificar corrección
 Применить проверенное исправление?|Apply verified repair?|Geprüfte Korrektur übernehmen?|Appliquer la correction vérifiée ?|¿Aplicar la corrección verificada?
 Применить исправление|Apply repair|Korrektur übernehmen|Appliquer la correction|Aplicar corrección

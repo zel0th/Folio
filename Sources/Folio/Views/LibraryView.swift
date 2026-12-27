@@ -9,7 +9,10 @@ struct LibraryView: View {
     @StateObject private var grouping = LibraryGroupingModel()
     @StateObject private var validation: LibraryValidationSession
 
-    init(validationSession: LibraryValidationSession? = nil) {
+    private let sourceRequestHandler: ((BookOpenRequest) -> Void)?
+
+    init(validationSession: LibraryValidationSession? = nil, sourceRequestHandler: ((BookOpenRequest) -> Void)? = nil) {
+        self.sourceRequestHandler = sourceRequestHandler
         _validation = StateObject(wrappedValue: validationSession ?? LibraryValidationSession())
     }
     @AppStorage("folio.libraryViewStyle") private var viewStyle = 0
@@ -220,7 +223,10 @@ struct LibraryView: View {
 
     @ViewBuilder private var inspector: some View {
         if let book = store.selectedBook {
-            BookInspector(book: book, validation: validation, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor)
+            BookInspector(book: book, validation: validation, openBook: { mode in openBook(book, mode: mode) }, filterByAuthor: filterByAuthor, openSource: { request in
+                if let sourceRequestHandler { sourceRequestHandler(request) }
+                else { openWindow(id: "book", value: request) }
+            })
         } else {
             ContentUnavailableView(L("Выберите книгу"), systemImage: "book.closed", description: Text(L("Здесь появятся обложка и сведения.")))
         }
@@ -562,6 +568,7 @@ private struct BookInspector: View {
     let validation: LibraryValidationSession
     let openBook: (String) -> Void
     let filterByAuthor: (String) -> Void
+    let openSource: (BookOpenRequest) -> Void
     private var creditedAuthors: [String] {
         var seen = Set<String>()
         return book.metadata.authors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -613,7 +620,7 @@ private struct BookInspector: View {
                     Text(book.metadata.description).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Divider()
-                LibraryValidationView(bookURL: book.id, model: validation.quick, standard: validation.standard, repair: validation.repair, showFullAction: false, onPreview: { proxy.scrollTo("repair-status", anchor: .top) }).id(book.id)
+                LibraryValidationView(bookURL: book.id, model: validation.quick, standard: validation.standard, repair: validation.repair, openSource: openSource, showFullAction: false, onPreview: { proxy.scrollTo("repair-status", anchor: .top) }).id(book.id)
                 Divider()
                 Text(book.id.lastPathComponent).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 HStack {
@@ -626,7 +633,7 @@ private struct BookInspector: View {
         }
         }
         Divider()
-        LibraryValidationFooter(bookURL: book.id, model: validation.quick, standard: validation.standard, repair: validation.repair)
+        LibraryValidationFooter(bookURL: book.id, model: validation.quick, standard: validation.standard, repair: validation.repair, openSource: openSource)
         }
     }
     @ViewBuilder private var bookActions: some View {
@@ -654,15 +661,80 @@ private struct BookInspector: View {
 /// validation action even when long reports or book descriptions occupy the
 /// scroll area; the button state follows the persistent validation session.
 private struct LibraryValidationFooter: View {
+    @EnvironmentObject private var store: LibraryStore
     let bookURL: URL
     @ObservedObject var model: LibraryValidationModel
     @ObservedObject var standard: EPUBCheckModel
     @ObservedObject var repair: LibraryRepairModel
+    let openSource: (BookOpenRequest) -> Void
+
+    private var idle: Bool { !model.isValidating && !standard.isRunning && !repair.busy && !repair.applying && !store.isBusy }
+    private var currentReport: EPUBCheckResult? {
+        guard let report = standard.result, sameBookURL(bookURL, report.url) else { return nil }
+        return report
+    }
+    private var repairChoices: [LibraryRepairChoice] {
+        guard let report = currentReport else { return [] }
+        return LibraryRepairChoice.choices(in: report)
+    }
+    @State private var choiceIndex = 0
+    private var choice: LibraryRepairChoice? {
+        let choices = repairChoices
+        return choices.indices.contains(choiceIndex) ? choices[choiceIndex] : choices.first
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 LibraryFullValidationButton(bookURL: bookURL, model: model, standard: standard, repair: repair)
                 Spacer(minLength: 0)
+            }
+            if let report = currentReport, !repairChoices.isEmpty {
+                Picker(L("Замечание"), selection: $choiceIndex) {
+                    ForEach(Array(repairChoices.enumerated()), id: \.offset) { index, candidate in
+                        Text(candidate.label).tag(index)
+                    }
+                }.pickerStyle(.menu).font(.caption).accessibilityIdentifier("library-repair-choice")
+                    .disabled(!idle)
+                if let choice {
+                    LibraryNativeActionButton(title: L("Исправить ошибки"), identifier: "library-repair-start", enabled: idle && choice.canRepair) {
+                        guard sameBookURL(store.selection, report.url) else { return }
+                        repair.prepare(report: report, issue: choice.issue, location: choice.location)
+                    }.fixedSize()
+                    if !choice.canRepair {
+                        Text(L("Для этого замечания нет однозначного исправления. Используйте редактор исходного кода."))
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(4)
+                    }
+                    LibraryNativeActionButton(title: L("Открыть исходный код"), identifier: "library-repair-footer-source", enabled: idle) {
+                        guard sameBookURL(store.selection, report.url), LibraryValidationStamp.read(report.url) == report.stamp else {
+                            standard.refresh(); store.errorMessage = L("Файл изменён. Повторите проверку."); return
+                        }
+                        openSource(BookOpenRequest(url: report.url, mode: "content", searchStamp: report.stamp,
+                                                   sourcePath: choice.location.path, sourceLine: choice.location.line,
+                                                   sourceColumn: choice.location.column))
+                    }.fixedSize()
+                }
+            }
+            if repair.busy && sameBookURL(repair.activeBook, bookURL) {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(L("Проверка исправления…")).font(.caption)
+                    LibraryNativeActionButton(title: L("Отменить"), identifier: "library-repair-cancel", enabled: true) { repair.cancel() }.fixedSize()
+                }
+            }
+            if repair.applying && sameBookURL(repair.activeBook, bookURL) {
+                Text(L("Сохранение исправления…")).font(.caption)
+            }
+            if let error = repair.error, sameBookURL(repair.activeBook, bookURL) {
+                Text(error).font(.caption).foregroundStyle(.orange).lineLimit(4)
+                    .accessibilityIdentifier("library-repair-footer-error")
+            }
+            if let preview = repair.preview, sameBookURL(preview.source.url, bookURL) {
+                Text(LFormat("Удалено замечаний: %d", preview.removed)).font(.caption.weight(.medium))
+                LibraryNativeActionButton(title: L("Применить исправление"), identifier: "library-repair-apply", enabled: idle && store.canRepairBook(preview.source.url)) {
+                    confirmAndApply(preview)
+                }.fixedSize()
+                LibraryNativeActionButton(title: L("Отмена"), identifier: "library-repair-discard", enabled: !repair.applying) { repair.cancel() }.fixedSize()
             }
             if standard.isRunning || model.isValidating {
                 HStack {
@@ -681,5 +753,59 @@ private struct LibraryValidationFooter: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: standard.lastCheckedAt) { _, _ in choiceIndex = 0 }
+        .onChange(of: bookURL) { _, _ in choiceIndex = 0 }
+    }
+
+    private func confirmAndApply(_ preview: LibraryRepairPreview) {
+        guard idle, store.canRepairBook(preview.source.url),
+              LibraryValidationStamp.read(preview.source.url) == preview.source.stamp else {
+            standard.refresh(); store.errorMessage = L("Файл изменён. Повторите проверку."); return
+        }
+        let alert = NSAlert()
+        alert.messageText = L("Применить проверенное исправление?")
+        func excerpt(_ text: String) -> String { text.count > 240 ? String(text.prefix(240)) + "…" : text }
+        alert.informativeText = [preview.candidate.path,
+                                 L("До") + ": " + excerpt(preview.candidate.before),
+                                 L("После") + ": " + excerpt(preview.candidate.after),
+                                 LFormat("Удалено замечаний: %d", preview.removed),
+                                 L("Исходная книга будет заменена только после создания проверенной резервной копии.")].joined(separator: "\n\n")
+        alert.addButton(withTitle: L("Применить исправление"))
+        alert.addButton(withTitle: L("Отмена"))
+        guard let window = NSApp.keyWindow else { return }
+        alert.beginSheetModal(for: window) { response in
+            Task { @MainActor in
+                guard response == .alertFirstButtonReturn,
+                      repair.preview?.stagedFingerprint == preview.stagedFingerprint,
+                      sameBookURL(store.selection, preview.source.url),
+                      store.canRepairBook(preview.source.url),
+                      LibraryValidationStamp.read(preview.source.url) == preview.source.stamp else { return }
+                repair.apply(store: store, quick: model, standard: standard)
+            }
+        }
+    }
+}
+
+/// Stable report positions, not messages inferred from an arbitrary path.
+private struct LibraryRepairChoice {
+    let issue: EPUBCheckResult.Message
+    let location: EPUBCheckResult.Message.Location
+    var canRepair: Bool { ["RSC-005", "RSC-012"].contains(issue.ID) && (location.line ?? 0) > 0 }
+    var label: String {
+        let file = (location.path ?? "") as NSString
+        let line = location.line.map { ":\($0)" } ?? ""
+        let column = location.column.map { ":\($0)" } ?? ""
+        return "\(issue.ID) · \(file.lastPathComponent)\(line)\(column)"
+    }
+    static func choices(in report: EPUBCheckResult) -> [Self] {
+        let values = report.messages.prefix(100).flatMap { item in
+            (item.locations ?? []).prefix(3).compactMap { loc -> Self? in
+                guard let path = loc.path, !path.isEmpty else { return nil }
+                return Self(issue: item, location: loc)
+            }
+        }
+        // Make the first likely repair available immediately, retain all other
+        // diagnosed locations for manual source jumps.
+        return values.filter(\.canRepair) + values.filter { !$0.canRepair }
     }
 }
