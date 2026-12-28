@@ -9,7 +9,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   macos-27-preview:
-    needs: macos-26-regression
     if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/source-editor-0.4.11'
     runs-on: xcode-27
     timeout-minutes: 55
@@ -80,6 +79,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   macos-26-regression:
+    needs: macos-27-preview
     if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/source-editor-0.4.11'
     runs-on: macos-26
     timeout-minutes: 55
