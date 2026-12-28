@@ -175,7 +175,7 @@ struct SourceCodeEditor: NSViewRepresentable {
         // TextKit fragment geometry shared by the ruler and active-line fill.
         // Includes the extra line fragment for an empty document/trailing newline.
         func fragmentRect(forLine line: Int) -> NSRect? {
-            guard let offset = lineIndex?.start(of: line), let layoutManager, let textContainer else { return nil }
+            guard let offset = lineIndex?.start(of: line), let layoutManager, textContainer != nil else { return nil }
             let origin = textContainerOrigin
             var fragment: NSRect
             if offset == (textStorage?.length ?? 0) {
@@ -329,7 +329,7 @@ struct SourceCodeEditor: NSViewRepresentable {
             scheduleHighlight(immediate: true)
         }
 
-        func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
             guard editedMask.contains(.editedCharacters) else { return }
             lineIndex.edited(textStorage.string as NSString, range: editedRange, delta: delta)
             indexedEdit = true
