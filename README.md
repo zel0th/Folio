@@ -1,18 +1,18 @@
 # Folio
 
-Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия разработки **0.4.10 (сборка 17)**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
+Нативная библиотека, читалка и редактор EPUB для Mac с Apple Silicon. Версия разработки **0.4.11 (сборка 18)**, SwiftUI/AppKit, macOS 14 и новее. Liquid Glass используется на macOS 26 и новее.
 
-Проверочная сборка 0.4.10 выносит исправление замечаний EPUBCheck в постоянно видимую панель с нативными кнопками. Нативный прогон ещё не завершён; ветка `codex/repair-controls-0.4.10`. Предыдущая проверенная сборка: [0.4.9 (15)](https://github.com/zel0th/Folio/releases/tag/v0.4.9). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
+Проверочная сборка 0.4.11 дополняет исходный редактор EPUB: номера строк, положение курсора, переход по ⌘L, выделение текущей строки и парных тегов/скобок, маркеры действительного отчёта EPUBCheck. Нативный прогон ещё не завершён; ветка `codex/source-editor-0.4.11`. Предыдущая проверенная сборка: [0.4.10 (17)](https://github.com/zel0th/Folio/releases/tag/v0.4.10). Исходный код: [zel0th/Folio](https://github.com/zel0th/Folio).
 
 ## English overview
 
-Development preview 0.4.10 (17) moves EPUBCheck repair controls into the fixed inspector footer, with diagnostic selection, manual source navigation and explicit confirmation after verified preview. Native testing is pending. Latest verified release: [0.4.9](https://github.com/zel0th/Folio/releases/tag/v0.4.9).
+Development preview 0.4.11 (18) adds a native logical-line gutter, Unicode cursor position, ⌘L go-to-line/column, active-line and paired XHTML tag / CSS / JS bracket highlights, and clickable EPUBCheck report markers. Markers disappear after draft edits or stale report detection. Native testing is pending. Previous verified release: [0.4.10](https://github.com/zel0th/Folio/releases/tag/v0.4.10).
 
 Folio is a native macOS EPUB library, reader and editor for Apple silicon (macOS 14+). It supports in-place EPUB editing, reading positions, local full-text search, annotation export to Markdown, bounded duplicate review, and offline EPUBCheck 5.4.0 standards validation compiled ahead of time to a bundled Apple silicon native helper. No Java launcher, JVM installation, or JRE is distributed inside Folio.app. Releases are ad hoc signed, not Apple-notarized. Download the latest preview from [GitHub Releases](https://github.com/zel0th/Folio/releases); keep the included third-party sources and notices when redistributing.
 
 ## Начало работы
 
-1. Распакуйте `Folio-0.4.10-macOS-arm64.zip` и перенесите `Folio.app` в «Программы».
+1. Распакуйте `Folio-0.4.11-macOS-arm64.zip` и перенесите `Folio.app` в «Программы».
 2. Выберите папку библиотеки. Приложение читает EPUB прямо в ней; вложенные папки не сканируются.
 3. Добавьте книги через «Файл → Добавить EPUB…» (`⌘O`). Импорт копирует файлы, сохраняя исходники.
 4. Выберите книгу и нажмите «Читать» или «Редактировать». Она откроется в отдельной вкладке. `⌘T` создаёт новую вкладку библиотеки.

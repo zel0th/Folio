@@ -46,6 +46,52 @@ struct EPUBCheckResult: Sendable {
     }
 }
 
+/// Ephemeral editor markers, derived only from a completed, current report.
+/// Report text is never persisted in window restoration or user preferences.
+struct SourceDiagnostic: Identifiable, Hashable {
+    let id: String
+    let line: Int
+    let column: Int?
+    let code: String
+    let severity: String
+    let message: String
+    var critical: Bool { ["ERROR", "FATAL"].contains(severity.uppercased()) }
+}
+
+@MainActor final class SourceCheckMarkers: ObservableObject {
+    static let shared = SourceCheckMarkers()
+    @Published private var reports: [EPUBCheckResult] = []
+
+    func remember(_ report: EPUBCheckResult) {
+        guard LibraryValidationStamp.read(report.url) == report.stamp else { return }
+        reports.removeAll { $0.url.standardizedFileURL == report.url.standardizedFileURL }
+        reports.insert(report, at: 0)
+        if reports.count > 6 { reports.removeLast(reports.count - 6) }
+    }
+    func forget(_ url: URL) {
+        reports.removeAll { $0.url.standardizedFileURL == url.standardizedFileURL }
+    }
+    func diagnostics(url: URL, stamp: LibraryValidationStamp?, path: String, dirty: Bool) -> [SourceDiagnostic] {
+        guard !dirty, let stamp, LibraryValidationStamp.read(url) == stamp,
+              let report = reports.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL && $0.stamp == stamp }) else { return [] }
+        return Self.locations(report: report, path: path)
+    }
+    static func locations(report: EPUBCheckResult, path: String) -> [SourceDiagnostic] {
+        var markers: [SourceDiagnostic] = []
+        for (index, issue) in report.messages.enumerated() {
+            let severity = issue.severity.uppercased()
+            guard ["ERROR", "FATAL", "WARNING", "WARN"].contains(severity) else { continue }
+            for (position, location) in (issue.locations ?? []).prefix(100).enumerated() {
+                guard location.path == path, let line = location.line, line > 0 else { continue }
+                markers.append(SourceDiagnostic(id: "\(index):\(position)", line: line, column: location.column.flatMap { $0 > 0 ? $0 : nil },
+                    code: issue.ID, severity: severity, message: issue.message))
+                if markers.count >= 1000 { return markers }
+            }
+        }
+        return markers.sorted { a, b in a.line == b.line ? (a.column ?? 1) < (b.column ?? 1) : a.line < b.line }
+    }
+}
+
 enum EPUBCheckFailure: LocalizedError {
     case missingTools, missingBook, fileChanged, sandboxUnavailable, timedOut, reportTooLarge, invalidReport, launchFailed
     var errorDescription: String? {
@@ -195,7 +241,7 @@ final class EPUBCheckModel: ObservableObject {
             ValidationTrace.log.info("Full check model declined start; running=\(self.isRunning)")
             return
         }
-        cancel(); result = nil; error = nil; needsRecheck = false; lastCheckedAt = nil; isRunning = true
+        cancel(); SourceCheckMarkers.shared.forget(selected); result = nil; error = nil; needsRecheck = false; lastCheckedAt = nil; isRunning = true
         ValidationTrace.log.notice("Full check started")
         let generation = self.generation
         let runner = self.runner
@@ -209,6 +255,7 @@ final class EPUBCheckModel: ObservableObject {
             case .success(let result):
                 guard LibraryValidationStamp.read(selected) == result.stamp else { self.needsRecheck = true; return }
                 self.result = result; self.lastCheckedAt = Date()
+                SourceCheckMarkers.shared.remember(result)
                 ValidationTrace.log.notice("Full check completed")
             case .failure(let error):
                 if !(error is CancellationError) { self.error = error.localizedDescription; ValidationTrace.log.error("Full check failed") }
@@ -217,6 +264,7 @@ final class EPUBCheckModel: ObservableObject {
     }
     func refresh() {
         guard let result, LibraryValidationStamp.read(result.url) != result.stamp else { return }
+        SourceCheckMarkers.shared.forget(result.url)
         self.result = nil; lastCheckedAt = nil; needsRecheck = true
     }
     func cancel() {

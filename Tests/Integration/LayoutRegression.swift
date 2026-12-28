@@ -388,6 +388,47 @@ private final class LayoutRegressionDriver: ObservableObject {
             try await settle()
             editor.workspaceTab = "content"
             try await settle()
+            if cycle == 0 {
+                guard let resource = editor.resources.first(where: { $0.isEditable && $0.mediaType.contains("html") }),
+                      let stamp = editor.openedValidationStamp else { throw FolioError.message("Source fixture missing") }
+                editor.selectResource(resource.id)
+                let original = editor.sourceText
+                SourceCheckMarkers.shared.remember(EPUBCheckResult(summary: .init(checkerVersion: EPUBCheckRunner.version, nFatal: 0, nError: 0, nWarning: 1, nUsage: 0),
+                    messages: [.init(ID: "FIXTURE-001", severity: "WARNING", message: "Synthetic EPUBCheck finding", additionalLocations: nil,
+                                     locations: [.init(path: resource.id, line: 1, column: nil), .init(path: resource.id, line: nil, column: 2), .init(path: "different.xhtml", line: 1, column: 1)], suggestion: nil)], stamp: stamp, url: bookURL))
+                try await settle()
+                guard let source = findSourceEditor(window.contentView),
+                      let scroll = source.enclosingScrollView, let ruler = scroll.verticalRulerView as? SourceCodeEditor.SourceLineRuler,
+                      let index = source.lineIndex else { throw FolioError.message("Missing native source ruler") }
+                try require(scroll.hasVerticalRuler && scroll.rulersVisible && ruler.ruleThickness >= 40, "Line ruler visible")
+                try require(ruler.diagnosticCount == 1, "Saved report marker must be present in exact resource")
+                if let lineTwo = index.start(of: 2) {
+                    source.setSelectedRange(NSRange(location: lineTwo, length: 0))
+                    try await settle()
+                    try require(source.activeLine == 2, "Native caret selection updates active line")
+                }
+                source.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                try await settle()
+                guard let markerRect = ruler.visibleMarkerRect(line: 1),
+                      let event = NSEvent.mouseEvent(with: .leftMouseDown, location: ruler.convert(NSPoint(x: markerRect.minX + 10, y: markerRect.midY), to: nil),
+                                                     modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
+                    throw FolioError.message("Marker row did not render")
+                }
+                ruler.mouseDown(with: event)
+                try await settle()
+                try require(source.selectedRange().location == 0 && source.activeLine == 1, "Native gutter click navigates to finding")
+                try await captureContent(of: window, name: "source-editor-line-navigation")
+                // Insert a line ABOVE the diagnostic; the saved on-disk stamp
+                // stays unchanged but the old source position is no longer exact.
+                editor.sourceText = "\n" + original
+                try await settle()
+                try require(ruler.diagnosticCount == 0, "Draft changes invalidate saved diagnostics")
+                editor.sourceText = original
+                try await settle()
+                SourceCheckMarkers.shared.forget(bookURL)
+                print("PASS native source line ruler, caret highlight, report marker navigation and stale-draft exclusion")
+            }
             // Actual NSTextView/WKWebView/image branches change within the same
             // native tab, including the blank/loaded preview transition.
             for resource in [editor.resources.first(where: { $0.mediaType.hasPrefix("image/") }),
@@ -477,6 +518,13 @@ private final class LayoutRegressionDriver: ObservableObject {
         for child in root.subviews {
             if let match = nativeView(child, identifier: identifier) { return match }
         }
+        return nil
+    }
+
+    private func findSourceEditor(_ view: NSView?) -> SourceCodeEditor.SourceTextView? {
+        guard let view else { return nil }
+        if let source = view as? SourceCodeEditor.SourceTextView { return source }
+        for child in view.subviews { if let match = findSourceEditor(child) { return match } }
         return nil
     }
 

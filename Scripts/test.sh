@@ -81,7 +81,7 @@ swiftc -parse-as-library -D FOLIO_COVER_BROWSER_TESTS -module-cache-path "$CLANG
 "$TEST_ROOT/cover-browser-tests"
 
 swiftc -D FOLIO_SYNTAX_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-    Sources/Folio/Views/SyntaxHighlighter.swift Tests/Integration/SyntaxRegression.swift \
+    Sources/Folio/Views/SourceLineIndex.swift Sources/Folio/Views/SyntaxHighlighter.swift Tests/Integration/SyntaxRegression.swift \
     -o "$TEST_ROOT/syntax-tests"
 "$TEST_ROOT/syntax-tests"
 

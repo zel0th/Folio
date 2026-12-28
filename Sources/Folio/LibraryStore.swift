@@ -628,6 +628,7 @@ final class BookEditor: ObservableObject {
     let document: EPUBDocument
     let originalURL: URL
     let originalFingerprint: String
+    let openedValidationStamp: LibraryValidationStamp?
     @Published var metadata: BookMetadata { didSet { if metadata != oldValue { isDirty = true } } }
     @Published var selectedResource: String?
     @Published var sourceJumpLine: Int?
@@ -663,8 +664,11 @@ final class BookEditor: ObservableObject {
 
     init(url: URL, savedFrom previous: BookEditor? = nil) throws {
         originalURL = url
+        let before = LibraryValidationStamp.read(url)
         originalFingerprint = try Self.fingerprint(url)
         document = try EPUBDocument(url: url)
+        let after = LibraryValidationStamp.read(url)
+        openedValidationStamp = before == after ? after : nil
         if let previous {
             previous.positionFile.move(to: url, fingerprint: originalFingerprint)
             previous.commitReadingPosition()

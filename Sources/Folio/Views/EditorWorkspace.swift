@@ -191,10 +191,19 @@ private struct ResourceEditor: View {
     @ObservedObject var editor: BookEditor
     @ObservedObject private var preferences = AppPreferences.shared
     @FolioState private var mode = 2
+    @ObservedObject private var sourceChecks = SourceCheckMarkers.shared
+    @FolioState private var cursor: SourceCursor?
+    @FolioState private var cursorPath: String?
+    @FolioState private var requestedJump: SourceJump?
+    @FolioState private var showingGoto = false
+    @FolioState private var visibleDiagnostics: [SourceDiagnostic] = []
+    @FolioState private var activeDiagnostic: SourceDiagnostic?
     @Binding var presentedSheet: BookWorkspaceSheet?
 
     private var selected: EPUBResource? { editor.resources.first { $0.id == editor.selectedResource } }
     private var canPreview: Bool { selected?.mediaType.contains("html") == true }
+    private var showsSource: Bool { selected?.isEditable == true && (mode != 1 || !canPreview) }
+    private var currentCursor: SourceCursor? { showsSource && cursorPath == editor.selectedResource ? cursor : nil }
 
     var body: some View {
         HSplitView {
@@ -246,18 +255,99 @@ private struct ResourceEditor: View {
                 Divider()
                 resourceContent.frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
+                if showsSource, let activeDiagnostic, visibleDiagnostics.contains(activeDiagnostic) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: activeDiagnostic.critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(activeDiagnostic.critical ? Color.red : Color.orange)
+                        Text(activeDiagnostic.code + " · " + activeDiagnostic.message)
+                            .font(.caption).textSelection(.enabled).lineLimit(4)
+                            .accessibilityIdentifier("source-diagnostic-detail")
+                        Spacer(minLength: 4)
+                        Button { self.activeDiagnostic = nil } label: { Image(systemName: "xmark.circle") }
+                            .buttonStyle(.borderless).help(L("Скрыть замечание"))
+                    }.padding(.horizontal, 12).padding(.vertical, 7)
+                    Divider()
+                }
                 HStack {
                     Text(selected?.id ?? "XHTML · CSS · JS").lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 10)
                     if !editor.optimizationChanges.isEmpty {
                         Button(L("Изменения…")) { presentedSheet = .optimization }.buttonStyle(.borderless)
                     }
-                    Text(L("Предпросмотр без скриптов и сети")).lineLimit(1)
+                    if showsSource {
+                        if !visibleDiagnostics.isEmpty {
+                            Menu {
+                                ForEach(visibleDiagnostics) { finding in
+                                    Button("\(finding.code) · \(finding.line)\(finding.column.map { ":\($0)" } ?? "") · \(String(finding.message.prefix(100)))") {
+                                        if selectDiagnostic(finding) {
+                                            requestedJump = SourceJump(line: finding.line, column: finding.column, diagnostic: true)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label(LFormat("Замечания EPUBCheck: %d", visibleDiagnostics.count), systemImage: "exclamationmark.triangle")
+                            }
+                            .fixedSize().accessibilityIdentifier("source-diagnostic-menu")
+                        }
+                        Button {
+                            showingGoto = true
+                        } label: {
+                            Text(currentCursor.map { LFormat("Стр. %d, столб. %d", $0.line, $0.column) } ?? L("Перейти к строке…"))
+                                .monospacedDigit()
+                        }.buttonStyle(.borderless).keyboardShortcut("l", modifiers: .command)
+                            .help(L("Перейти к строке и столбцу (⌘L)"))
+                            .accessibilityIdentifier("source-cursor-position").fixedSize()
+                    } else {
+                        Text(L("Предпросмотр без скриптов и сети")).lineLimit(1)
+                    }
                 }.font(.caption2).foregroundStyle(.secondary).padding(10)
             }.frame(minWidth: 470, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { if editor.sourceJumpLine != nil { mode = 0 } }
+        .onAppear {
+            if editor.sourceJumpLine != nil { mode = 0 }
+            reloadDiagnostics()
+        }
+        .onChange(of: editor.selectedResource) { _, _ in
+            cursor = nil; cursorPath = nil; requestedJump = nil; activeDiagnostic = nil; showingGoto = false
+            reloadDiagnostics()
+        }
+        .onChange(of: editor.isDirty) { _, _ in reloadDiagnostics() }
+        .onReceive(sourceChecks.objectWillChange) { _ in
+            DispatchQueue.main.async { reloadDiagnostics() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in reloadDiagnostics() }
+        .onChange(of: mode) { _, _ in
+            if !showsSource { showingGoto = false; activeDiagnostic = nil; cursor = nil; cursorPath = nil; requestedJump = nil }
+        }
+        .sheet(isPresented: $showingGoto) {
+            SourceGotoView(text: editor.sourceText, cursor: currentCursor ?? SourceCursor(line: 1, column: 1)) { line, column in
+                requestedJump = SourceJump(line: line, column: column)
+                showingGoto = false
+            }
+        }
+    }
+
+    private func reloadDiagnostics() {
+        guard let path = selected?.id, selected?.isEditable == true else {
+            visibleDiagnostics = []; activeDiagnostic = nil; return
+        }
+        let current = sourceChecks.diagnostics(url: editor.originalURL, stamp: editor.openedValidationStamp, path: path, dirty: editor.isDirty)
+        if current == visibleDiagnostics { return }
+        let lineCount = current.isEmpty ? 0 : SourceLineIndex(editor.sourceText as NSString).lineCount
+        visibleDiagnostics = current.filter { $0.line <= lineCount }
+        if let activeDiagnostic, !visibleDiagnostics.contains(activeDiagnostic) { self.activeDiagnostic = nil }
+    }
+
+    @discardableResult private func selectDiagnostic(_ diagnostic: SourceDiagnostic) -> Bool {
+        guard let path = selected?.id, showsSource,
+              sourceChecks.diagnostics(url: editor.originalURL, stamp: editor.openedValidationStamp, path: path, dirty: editor.isDirty).contains(diagnostic) else {
+            visibleDiagnostics = []; activeDiagnostic = nil
+            editor.errorMessage = L("Файл изменён. Повторите проверку.")
+            return false
+        }
+        activeDiagnostic = diagnostic
+        return true
     }
 
     private var optimizationButtons: some View {
@@ -281,7 +371,20 @@ private struct ResourceEditor: View {
         if selected?.isEditable == true {
             HSplitView {
                 if mode != 1 || !canPreview {
-                    SourceCodeEditor(text: Binding(get: { editor.sourceText }, set: { editor.sourceText = $0 }), language: selected?.mediaType ?? "", theme: preferences.syntaxTheme, jumpLine: editor.sourceJumpLine, jumpColumn: editor.sourceJumpColumn)
+                    let path = editor.selectedResource
+                    SourceCodeEditor(text: Binding(get: { editor.sourceText }, set: { editor.sourceText = $0 }), language: selected?.mediaType ?? "",
+                                     theme: preferences.syntaxTheme, jumpLine: editor.sourceJumpLine, jumpColumn: editor.sourceJumpColumn,
+                                     jump: requestedJump, diagnostics: editor.isDirty ? [] : visibleDiagnostics,
+                                     onCursor: { position in
+                                         guard path == editor.selectedResource, showsSource else { return }
+                                         cursor = position; cursorPath = path
+                                     }, onDiagnostic: { diagnostic in
+                                         guard path == editor.selectedResource else { return false }
+                                         return selectDiagnostic(diagnostic)
+                                     }, onInitialJump: {
+                                         guard path == editor.selectedResource else { return }
+                                         editor.sourceJumpLine = nil; editor.sourceJumpColumn = nil
+                                     })
                         .id(editor.selectedResource).frame(minWidth: 230, maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel(L("Исходный код EPUB"))
                 }
@@ -315,6 +418,57 @@ private struct ResourceEditor: View {
         if resource.mediaType.contains("javascript") { return "chevron.left.forwardslash.chevron.right" }
         if resource.mediaType.contains("image") { return "photo" }
         return "doc"
+    }
+}
+
+private struct SourceGotoView: View {
+    let text: String
+    let onGo: (Int, Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FolioState private var line: String
+    @FolioState private var column: String
+    @FolioState private var error: String?
+    @FocusState private var lineFocused: Bool
+
+    init(text: String, cursor: SourceCursor, onGo: @escaping (Int, Int) -> Void) {
+        self.text = text; self.onGo = onGo
+        _line = FolioState(wrappedValue: String(cursor.line))
+        _column = FolioState(wrappedValue: String(cursor.column))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text(L("Перейти к строке и столбцу")).font(.title2.weight(.semibold))
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
+                GridRow {
+                    Text(L("Строка"))
+                    TextField("", text: $line).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel(L("Строка")).focused($lineFocused).onSubmit(go)
+                }
+                GridRow {
+                    Text(L("Столбец"))
+                    TextField("", text: $column).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel(L("Столбец")).onSubmit(go)
+                }
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button(L("Отмена")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Перейти"), action: go).keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 350).onAppear { lineFocused = true }
+    }
+    private func go() {
+        let source = text as NSString
+        let index = SourceLineIndex(source)
+        guard let line = Int(self.line.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let column = Int(self.column.trimmingCharacters(in: .whitespacesAndNewlines)),
+              index.offset(line: line, column: column, text: source) != nil else {
+            error = L("Строка или столбец вне диапазона.")
+            return
+        }
+        onGo(line, column)
     }
 }
 

@@ -281,6 +281,17 @@ EPUB содержит цифровую подпись. Удаление ресу
 Файлы книги|Book files|Buchdateien|Fichiers du livre|Archivos del libro
 Выберите файл|Select a file|Datei auswählen|Sélectionnez un fichier|Seleccione un archivo
 Исходный код EPUB|EPUB source code|EPUB-Quellcode|Code source EPUB|Código fuente EPUB
+Номера строк|Line numbers|Zeilennummern|Numéros de ligne|Números de línea
+Замечания EPUBCheck|EPUBCheck findings|EPUBCheck-Befunde|Résultats EPUBCheck|Avisos de EPUBCheck
+Замечания EPUBCheck: %d|EPUBCheck findings: %d|EPUBCheck-Befunde: %d|Résultats EPUBCheck : %d|Avisos de EPUBCheck: %d
+Стр. %d, столб. %d|Ln %d, Col %d|Z. %d, Sp. %d|L. %d, Col. %d|Lín. %d, Col. %d
+Перейти к строке…|Go to Line…|Gehe zu Zeile…|Aller à la ligne…|Ir a línea…
+Перейти к строке и столбцу|Go to line and column|Gehe zu Zeile und Spalte|Aller à la ligne et à la colonne|Ir a línea y columna
+Перейти к строке и столбцу (⌘L)|Go to line and column (⌘L)|Gehe zu Zeile und Spalte (⌘L)|Aller à la ligne et à la colonne (⌘L)|Ir a línea y columna (⌘L)
+Строка|Line|Zeile|Ligne|Línea
+Столбец|Column|Spalte|Colonne|Columna
+Строка или столбец вне диапазона.|Line or column is out of range.|Zeile oder Spalte liegt außerhalb des Bereichs.|Ligne ou colonne hors limites.|La línea o columna está fuera del rango.
+Скрыть замечание|Hide finding|Befund ausblenden|Masquer le résultat|Ocultar aviso
 Исходный код %@|Source code: %@|Quellcode: %@|Code source : %@|Código fuente: %@
 Код|Code|Code|Code|Código
 Предпросмотр|Preview|Vorschau|Aperçu|Vista previa

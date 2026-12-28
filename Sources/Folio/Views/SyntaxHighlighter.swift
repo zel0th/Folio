@@ -12,10 +12,39 @@ struct SyntaxToken: Equatable {
 
 /// A bounded lexical pass over UTF-16 offsets, matching NSTextStorage's range model.
 /// Tokens never alter the source. Strings/comments are consumed before punctuation.
+struct SourcePair: Equatable {
+    let first: NSRange
+    let second: NSRange
+    let firstTrigger: NSRange
+    let secondTrigger: NSRange
+}
+
+/// Indexed, immutable results; cursor movement performs a binary lookup, never a scan.
+struct SourcePairIndex {
+    private struct Entry { let trigger: NSRange; let pair: SourcePair }
+    private let entries: [Entry]
+    init(_ pairs: [SourcePair] = []) {
+        entries = pairs.flatMap { [Entry(trigger: $0.firstTrigger, pair: $0), Entry(trigger: $0.secondTrigger, pair: $0)] }
+            .sorted { $0.trigger.location < $1.trigger.location }
+    }
+    func match(at offset: Int) -> SourcePair? {
+        guard offset >= 0 else { return nil }
+        var lo = 0, hi = entries.count
+        while lo < hi { let mid = lo + (hi - lo) / 2; if entries[mid].trigger.location <= offset { lo = mid + 1 } else { hi = mid } }
+        guard lo > 0 else { return nil }
+        let entry = entries[lo - 1]
+        return offset <= NSMaxRange(entry.trigger) ? entry.pair : nil
+    }
+}
+
 enum SyntaxHighlighter {
     static let maximumHighlightedLength = 2_000_000
 
     static func tokens(in source: String, language: String) -> [SyntaxToken] {
+        analyze(in: source, language: language).tokens
+    }
+
+    static func analyze(in source: String, language: String) -> (tokens: [SyntaxToken], pairs: SourcePairIndex) {
         let input = source as NSString
         var length = min(input.length, maximumHighlightedLength)
         if length < input.length && length > 0 && (0xD800...0xDBFF).contains(Int(input.character(at: length - 1))) { length -= 1 }
@@ -28,12 +57,25 @@ enum SyntaxHighlighter {
         } else {
             lexer.markup(0, units.count)
         }
-        return lexer.output
+        return (lexer.output, SourcePairIndex(lexer.pairs))
     }
 
     private final class Lexer {
         let u: [UInt16]
         var output: [SyntaxToken] = []
+        var pairs: [SourcePair] = []
+        func pair(_ first: NSRange, _ second: NSRange, firstTrigger: NSRange? = nil, secondTrigger: NSRange? = nil) {
+            guard pairs.count < 150_000 else { return }
+            pairs.append(SourcePair(first: first, second: second, firstTrigger: firstTrigger ?? first, secondTrigger: secondTrigger ?? second))
+        }
+        func bracket(_ c: UInt16, at i: Int, stack: inout [(UInt16, Int)]) {
+            if [40, 91, 123].contains(c) { stack.append((c, i)); return }
+            let expected: UInt16
+            switch c { case 41: expected = 40; case 93: expected = 91; case 125: expected = 123; default: return }
+            guard let last = stack.last, last.0 == expected else { stack.removeAll(keepingCapacity: true); return }
+            _ = stack.popLast()
+            pair(NSRange(location: last.1, length: 1), NSRange(location: i, length: 1))
+        }
         init(_ units: [UInt16]) { u = units; output.reserveCapacity(min(units.count / 8, 20_000)) }
         func add(_ start: Int, _ end: Int, _ kind: SyntaxTokenKind) {
             guard end > start, output.count < 150_000 else { return }
@@ -75,6 +117,7 @@ enum SyntaxHighlighter {
 
         func markup(_ begin: Int, _ end: Int) {
             var i = begin
+            var tags: [(name: String, token: NSRange, trigger: NSRange)] = []
             while i < end {
                 if matches(i, "<!--", limit: end) {
                     let next = through(i + 4, "-->", end); add(i, next, .comment); i = next; continue
@@ -87,10 +130,13 @@ enum SyntaxHighlighter {
                     i += 1
                     var closing = false
                     if i < end && u[i] == 47 { closing = true; i += 1 }
-                    if i < end && (u[i] == 33 || u[i] == 63) { i += 1 }
+                    let declaration = i < end && (u[i] == 33 || u[i] == 63)
+                    if declaration { i += 1 }
                     let nameStart = i
                     while i < end && name(u[i]) { i += 1 }
-                    let tagName = word(nameStart, i).lowercased()
+                    let exactName = word(nameStart, i)
+                    let tagName = exactName.lowercased()
+                    let tagToken = NSRange(location: start, length: i - start)
                     add(start, i, .tag)
                     var selfClosing = false
                     while i < end && u[i] != 62 {
@@ -105,7 +151,17 @@ enum SyntaxHighlighter {
                             add(attributeStart, i, .attribute)
                         } else { add(i, i + 1, .punctuation); i += 1 }
                     }
-                    if i < end { add(i, i + 1, .tag); i += 1 }
+                    let complete = i < end
+                    if complete { add(i, i + 1, .tag); i += 1 }
+                    if complete && !declaration && !selfClosing && !exactName.isEmpty {
+                        let trigger = NSRange(location: start, length: i - start)
+                        if closing {
+                            if let previous = tags.last, previous.name == exactName {
+                                _ = tags.popLast()
+                                pair(previous.token, tagToken, firstTrigger: previous.trigger, secondTrigger: trigger)
+                            } else { tags.removeAll(keepingCapacity: true) }
+                        } else { tags.append((exactName, tagToken, trigger)) }
+                    }
                     if !closing && !selfClosing && (tagName == "script" || tagName == "style") {
                         let contentStart = i
                         while i < end {
@@ -132,10 +188,12 @@ enum SyntaxHighlighter {
         func css(_ begin: Int, _ end: Int) {
             var i = begin
             var depth = 0
+            var brackets: [(UInt16, Int)] = []
             while i < end {
                 let c = u[i]
                 if matches(i, "/*", limit: end) { i = blockComment(i, end); continue }
                 if c == 34 || c == 39 { let next = quoted(i, end); add(i, next, .string); i = next; continue }
+                bracket(c, at: i, stack: &brackets)
                 if c == 123 { depth += 1; add(i, i + 1, .punctuation); i += 1; continue }
                 if c == 125 { depth = max(0, depth - 1); add(i, i + 1, .punctuation); i += 1; continue }
                 if c == 64 {
@@ -165,6 +223,7 @@ enum SyntaxHighlighter {
             let keywords: Set<String> = ["as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "export", "extends", "false", "finally", "for", "from", "function", "get", "if", "import", "in", "instanceof", "let", "new", "null", "of", "return", "set", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield"]
             var i = begin
             var expressionMayStart = true
+            var brackets: [(UInt16, Int)] = []
             while i < end {
                 let c = u[i]
                 if space(c) { i += 1; continue }
@@ -207,6 +266,7 @@ enum SyntaxHighlighter {
                     expressionMayStart = ["return", "throw", "case", "delete", "void", "typeof", "yield", "await", "new", "in", "of"].contains(token)
                     continue
                 }
+                bracket(c, at: i, stack: &brackets)
                 add(i, i + 1, .punctuation)
                 expressionMayStart = ![41, 93].contains(c)
                 i += 1
