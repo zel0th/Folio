@@ -418,7 +418,49 @@ private final class LayoutRegressionDriver: ObservableObject {
                 ruler.mouseDown(with: event)
                 try await settle()
                 try require(source.selectedRange().location == 0 && source.activeLine == 1, "Native gutter click navigates to finding")
+                // Verify actual glyphs, not just the native ruler. A previous
+                // Window Server capture showed the ruler but no source text.
+                try require(!original.isEmpty && source.string == original, "Native source must match the disposable XHTML")
+                guard let manager = source.layoutManager, let container = source.textContainer else {
+                    throw FolioError.message("Missing native TextKit layout")
+                }
+                manager.ensureLayout(for: container)
+                window.makeFirstResponder(source)
+                source.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                source.layoutSubtreeIfNeeded()
+                source.displayIfNeeded()
+                try await settle(400)
+                let clip = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
+                print("SOURCE VISUAL: sourceFrame=\(source.frame) visible=\(source.visibleRect) clip=\(clip) used=\(manager.usedRect(for: container)) glyphs=\(manager.numberOfGlyphs) origin=\(source.textContainerOrigin)")
+                try require(manager.numberOfGlyphs > 0 && clip.width > 40 && clip.height > 40 && source.visibleRect.width > 0 && source.visibleRect.height > 0, "Source layout must have visible glyphs")
                 try await captureContent(of: window, name: "source-editor-line-navigation")
+                let png = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+                    .appendingPathComponent("build/LayoutSnapshots/source-editor-line-navigation.png")
+                guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: png)) else {
+                    throw FolioError.message("Missing source-editor bitmap")
+                }
+                let sx = CGFloat(bitmap.pixelsWide) / max(window.frame.width, 1)
+                let sy = CGFloat(bitmap.pixelsHigh) / max(window.frame.height, 1)
+                // Window Server PNG rows start at the top. Restrict to the
+                // first 100 points of the NSTextView viewport, excluding
+                // the ruler, scrollers, divider and surrounding controls.
+                let inkRect = NSRect(x: clip.minX + 6, y: clip.maxY - min(100, clip.height),
+                                     width: max(1, clip.width - 12), height: min(94, clip.height - 6))
+                let x0 = max(0, Int(inkRect.minX * sx)), x1 = min(bitmap.pixelsWide, Int(inkRect.maxX * sx))
+                let y0 = max(0, Int((window.frame.height - inkRect.maxY) * sy)), y1 = min(bitmap.pixelsHigh, Int((window.frame.height - inkRect.minY) * sy))
+                try require(x1 > x0 && y1 > y0, "Code-only pixel crop must be inside the captured window")
+                var ink = 0
+                for y in y0..<y1 {
+                    for x in x0..<x1 {
+                        guard let rgb = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                        // Light fixture: actual syntax glyphs are much
+                        // darker than the near-white panel. The active-line
+                        // fill alone is deliberately not counted.
+                        if min(rgb.redComponent, min(rgb.greenComponent, rgb.blueComponent)) < 0.65 { ink += 1 }
+                    }
+                }
+                print("SOURCE VISUAL: code ink pixels=\(ink) crop=\(x0),\(y0),\(x1),\(y1)")
+                try require(ink >= 30, "Code viewport contains no visible source glyphs")
                 // Insert a line ABOVE the diagnostic; the saved on-disk stamp
                 // stays unchanged but the old source position is no longer exact.
                 editor.sourceText = "\n" + original
