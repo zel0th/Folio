@@ -479,6 +479,82 @@ private final class LayoutRegressionDriver: ObservableObject {
                     }
                 }
                 print("SOURCE VISUAL: code ink pixels=\(ink) crop=\(x0),\(y0),\(x1),\(y1)")
+                if ink < 30 {
+                    // Failure-only A/B diagnostics. None of these mutations are
+                    // production code or a substitute for the original gate.
+                    // Distinguish the hosted window path from TextKit drawing
+                    // and from ruler/clip composition without another build.
+                    print("SOURCE DIAGNOSTIC: original window active=\(NSApp.isActive) key=\(window.isKeyWindow) sourceLayer=\(source.wantsLayer) clipLayer=\(scroll.contentView.wantsLayer) scrollLayer=\(scroll.wantsLayer)")
+                    // Paint the actual scroll hierarchy into a local bitmap,
+                    // separately from the already saved document-only cache.
+                    if let scrollBitmap = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) {
+                        scroll.cacheDisplay(in: scroll.bounds, to: scrollBitmap)
+                        if let data = scrollBitmap.representation(using: .png, properties: [:]) {
+                            try data.write(to: png.deletingLastPathComponent().appendingPathComponent("source-editor-scroll-render.png"))
+                        }
+                    }
+                    // Window Server capture of the same view with the ruler
+                    // disabled. This must not be used to pass the real gate.
+                    scroll.rulersVisible = false
+                    scroll.tile()
+                    source.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                    source.needsDisplay = true
+                    scroll.needsDisplay = true
+                    window.display()
+                    try await settle(300)
+                    try? await captureContent(of: window, name: "source-editor-diagnostic-no-ruler")
+                    scroll.rulersVisible = true
+                    scroll.tile()
+                    // Ask AppKit to create explicit view backing layers; if
+                    // this changes only the composited pixels it distinguishes
+                    // an invalidation/backing issue from a glyph layout issue.
+                    scroll.wantsLayer = true
+                    scroll.contentView.wantsLayer = true
+                    source.wantsLayer = true
+                    source.needsDisplay = true
+                    scroll.contentView.needsDisplay = true
+                    scroll.needsDisplay = true
+                    ruler.needsDisplay = true
+                    window.display()
+                    try await settle(300)
+                    try? await captureContent(of: window, name: "source-editor-diagnostic-layer-backed")
+
+                    // Put the unmodified production representable in a new,
+                    // non-tabbed SwiftUI hosting window without a split view.
+                    let diagnosticWindow = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 720, height: 420),
+                        styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                    diagnosticWindow.isReleasedWhenClosed = false
+                    diagnosticWindow.tabbingMode = .disallowed
+                    diagnosticWindow.appearance = NSAppearance(named: .aqua)
+                    diagnosticWindow.title = "Folio source editor standalone diagnostic"
+                    diagnosticWindow.contentView = NSHostingView(rootView:
+                        SourceCodeEditor(text: .constant(original), language: "application/xhtml+xml", theme: "auto")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity))
+                    diagnosticWindow.makeKeyAndOrderFront(nil)
+                    try await settle(350)
+                    if let standalone = findSourceEditor(diagnosticWindow.contentView) {
+                        standalone.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                        standalone.needsDisplay = true
+                        print("SOURCE DIAGNOSTIC: standalone frame=\(standalone.frame) visible=\(standalone.visibleRect) stringMatches=\(standalone.string == original)")
+                    }
+                    try? await captureContent(of: diagnosticWindow, name: "source-editor-diagnostic-standalone")
+                    // Reference native text view, same non-tabbed window,
+                    // plain black text on white, no custom TextKit/ruler.
+                    let referenceScroll = NSTextView.scrollableTextView()
+                    if let reference = referenceScroll.documentView as? NSTextView {
+                        reference.string = original
+                        reference.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+                        reference.textColor = .black
+                        reference.backgroundColor = .white
+                        reference.textContainerInset = NSSize(width: 14, height: 14)
+                        diagnosticWindow.contentView = referenceScroll
+                        reference.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                        reference.needsDisplay = true
+                        try await settle(300)
+                        try? await captureContent(of: diagnosticWindow, name: "source-editor-diagnostic-native-reference")
+                    }
+                    diagnosticWindow.close()
+                }
                 try require(ink >= 30, "Code viewport contains no visible source glyphs")
                 // Insert a line ABOVE the diagnostic; the saved on-disk stamp
                 // stays unchanged but the old source position is no longer exact.
