@@ -398,9 +398,11 @@ private final class LayoutRegressionDriver: ObservableObject {
                                      locations: [.init(path: resource.id, line: 1, column: nil), .init(path: resource.id, line: nil, column: 2), .init(path: "different.xhtml", line: 1, column: 1)], suggestion: nil)], stamp: stamp, url: bookURL))
                 try await settle()
                 guard let source = findSourceEditor(window.contentView),
-                      let scroll = source.enclosingScrollView, let ruler = scroll.verticalRulerView as? SourceCodeEditor.SourceLineRuler,
+                      let scroll = source.enclosingScrollView, let host = scroll.superview as? SourceCodeEditor.SourceEditorContainer,
                       let index = source.lineIndex else { throw FolioError.message("Missing native source ruler") }
-                try require(scroll.hasVerticalRuler && scroll.rulersVisible && ruler.ruleThickness >= 40, "Line ruler visible")
+                let ruler = host.gutter
+                try require(!scroll.hasVerticalRuler && !ruler.isHidden && ruler.bounds.width >= 40 && host.showsGutter, "Independent line gutter visible")
+                try require(!ruler.convert(ruler.bounds, to: nil).intersects(scroll.contentView.convert(scroll.contentView.bounds, to: nil)), "Gutter and clip must occupy separate horizontal regions")
                 try require(ruler.diagnosticCount == 1, "Saved report marker must be present in exact resource")
                 if let lineTwo = index.start(of: 2) {
                     source.setSelectedRange(NSRange(location: lineTwo, length: 0))
@@ -495,16 +497,16 @@ private final class LayoutRegressionDriver: ObservableObject {
                     }
                     // Window Server capture of the same view with the ruler
                     // disabled. This must not be used to pass the real gate.
-                    scroll.rulersVisible = false
-                    scroll.tile()
+                    host.showsGutter = false
+                    host.layoutSubtreeIfNeeded()
                     source.scrollRangeToVisible(NSRange(location: 0, length: 0))
                     source.needsDisplay = true
                     scroll.needsDisplay = true
                     window.display()
                     try await settle(300)
                     try? await captureContent(of: window, name: "source-editor-diagnostic-no-ruler")
-                    scroll.rulersVisible = true
-                    scroll.tile()
+                    host.showsGutter = true
+                    host.layoutSubtreeIfNeeded()
                     // Ask AppKit to create explicit view backing layers; if
                     // this changes only the composited pixels it distinguishes
                     // an invalidation/backing issue from a glyph layout issue.
@@ -561,6 +563,25 @@ private final class LayoutRegressionDriver: ObservableObject {
                 editor.sourceText = "\n" + original
                 try await settle()
                 try require(ruler.diagnosticCount == 0, "Draft changes invalidate saved diagnostics")
+                // A long disposable draft exercises the sibling gutter's
+                // vertical synchronization without reintroducing a native ruler.
+                editor.sourceText = original + String(repeating: "\n<!-- scroll fixture -->", count: 100)
+                try await settle()
+                guard let targetOffset = index.start(of: 80) else {
+                    throw FolioError.message("Long source fixture has no line 80")
+                }
+                source.setSelectedRange(NSRange(location: targetOffset, length: 0))
+                source.scrollRangeToVisible(NSRange(location: targetOffset, length: 0))
+                try await settle(350)
+                ruler.needsDisplay = true
+                ruler.displayIfNeeded()
+                try await settle(180)
+                guard let row = ruler.visibleLineRect(line: 80), let fragment = source.fragmentRect(forLine: 80) else {
+                    throw FolioError.message("Scrolled line number did not render")
+                }
+                let gutterMidY = ruler.convert(NSPoint(x: row.midX, y: row.midY), to: nil).y
+                let sourceMidY = source.convert(NSPoint(x: fragment.midX, y: fragment.midY), to: nil).y
+                try require(abs(gutterMidY - sourceMidY) < 1.5 && source.activeLine == 80, "Scrolled gutter aligns with native text fragment")
                 editor.sourceText = original
                 try await settle()
                 SourceCheckMarkers.shared.forget(bookURL)

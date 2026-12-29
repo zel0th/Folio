@@ -40,10 +40,10 @@ struct SourceCodeEditor: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        // Start with a positive viewport and use traditional ruler tiling.
-        // Automatic content insets can place the clip under an overlay ruler
-        // while the document is being sized by the SwiftUI split view.
+    func makeNSView(context: Context) -> SourceEditorContainer {
+        // Keep the gutter a sibling of the native scroll view, not an
+        // NSRulerView: native ruler tiling obscured the entire document in
+        // macOS 27, while the same scroll view without its ruler drew normally.
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
@@ -93,15 +93,12 @@ struct SourceCodeEditor: NSViewRepresentable {
         editor.lineIndex = coordinator.lineIndex
         editor.delegate = coordinator
         storage.delegate = coordinator
-        let ruler = SourceLineRuler(scrollView: scroll, orientation: .verticalRuler)
-        ruler.clientView = editor
+        let ruler = SourceLineRuler(frame: .zero)
         ruler.editor = editor
         ruler.lineIndex = coordinator.lineIndex
         ruler.clicked = { [weak coordinator] diagnostic in coordinator?.chooseDiagnostic(diagnostic) }
         ruler.setAccessibilityLabel(L("Номера строк"))
-        scroll.verticalRulerView = ruler
-        scroll.hasVerticalRuler = true
-        scroll.rulersVisible = true
+        let host = SourceEditorContainer(scroll: scroll, gutter: ruler)
         coordinator.gutter = ruler
         scroll.contentView.postsBoundsChangedNotifications = true
         coordinator.scrollObservation = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak ruler] _ in
@@ -124,10 +121,11 @@ struct SourceCodeEditor: NSViewRepresentable {
                 onInitialJump()
             }
         }
-        return scroll
+        return host
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ host: SourceEditorContainer, context: Context) {
+        let scroll = host.scroll
         let coordinator = context.coordinator
         coordinator.text = $text
         coordinator.onCursor = onCursor
@@ -154,7 +152,8 @@ struct SourceCodeEditor: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+    static func dismantleNSView(_ host: SourceEditorContainer, coordinator: Coordinator) {
+        let scroll = host.scroll
         coordinator.pending?.cancel()
         coordinator.generation += 1
         coordinator.cursorGeneration += 1
@@ -209,7 +208,43 @@ struct SourceCodeEditor: NSViewRepresentable {
         }
     }
 
-    final class SourceLineRuler: NSRulerView {
+    /// A fixed, non-scrolling sibling gutter. The native NSScrollView tiles
+    /// only its clip and scrollers; it never includes an NSRulerView.
+    final class SourceEditorContainer: NSView {
+        let scroll: NSScrollView
+        let gutter: SourceLineRuler
+        var showsGutter = true {
+            didSet {
+                gutter.isHidden = !showsGutter
+                needsLayout = true
+            }
+        }
+
+        init(scroll: NSScrollView, gutter: SourceLineRuler) {
+            self.scroll = scroll
+            self.gutter = gutter
+            super.init(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+            addSubview(scroll)
+            addSubview(gutter)
+            gutter.widthDidChange = { [weak self] in self?.needsLayout = true }
+            needsLayout = true
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func layout() {
+            super.layout()
+            let width = showsGutter ? min(gutter.ruleThickness, max(0, bounds.width - 1)) : 0
+            scroll.frame = NSRect(x: bounds.minX + width, y: bounds.minY,
+                                  width: max(0, bounds.width - width), height: bounds.height)
+            gutter.frame = NSRect(x: bounds.minX, y: bounds.minY, width: width, height: bounds.height)
+            gutter.needsDisplay = true
+        }
+    }
+
+    final class SourceLineRuler: NSView {
+        private(set) var ruleThickness: CGFloat = 51
+        var widthDidChange: (() -> Void)?
         weak var editor: SourceTextView?
         weak var lineIndex: SourceLineIndex?
         var foreground = NSColor.labelColor
@@ -217,7 +252,8 @@ struct SourceCodeEditor: NSViewRepresentable {
         var clicked: ((SourceDiagnostic) -> Void)?
         private var byLine: [Int: [SourceDiagnostic]] = [:]
         var diagnosticCount: Int { byLine.values.reduce(0) { $0 + $1.count } }
-        func visibleMarkerRect(line: Int) -> NSRect? { byLine[line]?.isEmpty == false ? rows.first(where: { $0.line == line })?.frame : nil }
+        func visibleLineRect(line: Int) -> NSRect? { rows.first(where: { $0.line == line })?.frame }
+        func visibleMarkerRect(line: Int) -> NSRect? { byLine[line]?.isEmpty == false ? visibleLineRect(line: line) : nil }
         private var rows: [(frame: NSRect, line: Int)] = []
         private let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
 
@@ -225,7 +261,10 @@ struct SourceCodeEditor: NSViewRepresentable {
         func updateWidth() {
             let digits = max(3, String(lineIndex?.lineCount ?? 1).count)
             let newWidth = CGFloat(digits) * 7 + 30
-            if ruleThickness != newWidth { ruleThickness = newWidth }
+            if ruleThickness != newWidth {
+                ruleThickness = newWidth
+                widthDidChange?()
+            }
             needsDisplay = true
         }
         func updateDiagnostics(_ diagnostics: [SourceDiagnostic]) {
@@ -233,12 +272,13 @@ struct SourceCodeEditor: NSViewRepresentable {
             needsDisplay = true
         }
 
-        override func drawHashMarksAndLabels(in rect: NSRect) {
+        override func draw(_ rect: NSRect) {
             (background.blended(withFraction: 0.045, of: foreground) ?? background).setFill()
             rect.fill()
             rows.removeAll(keepingCapacity: true)
             guard let editor, let lineIndex, let manager = editor.layoutManager, let container = editor.textContainer else { return }
             let visible = editor.visibleRect
+            let viewport = convert(visible, from: editor)
             let origin = editor.textContainerOrigin
             let band = NSRect(x: 0, y: max(0, visible.minY - origin.y), width: max(1, editor.bounds.width), height: visible.height + 28)
             let glyphs = manager.glyphRange(forBoundingRect: band, in: container)
@@ -250,7 +290,7 @@ struct SourceCodeEditor: NSViewRepresentable {
                 guard let fragment = editor.fragmentRect(forLine: line) else { continue }
                 let y = convert(NSPoint(x: 0, y: fragment.minY), from: editor).y
                 let frame = NSRect(x: 0, y: y, width: bounds.width, height: fragment.height)
-                guard frame.intersects(bounds) else { continue }
+                guard frame.intersects(bounds), frame.maxY > viewport.minY, frame.minY < viewport.maxY else { continue }
                 rows.append((frame, line))
                 if line == editor.activeLine {
                     foreground.withAlphaComponent(0.075).setFill()
