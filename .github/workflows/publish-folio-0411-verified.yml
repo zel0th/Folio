@@ -1,0 +1,107 @@
+name: Publish already verified Folio 0.4.11
+on:
+  push:
+    branches: [codex/publish-0.4.11]
+    paths: ['.github/workflows/publish-folio-0411-verified.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: folio-publish-0411
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/publish-0.4.11'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/Folio
+    steps:
+      - name: Verify the exact native test run and archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=3bce514d6ee08fc024657f980b05e5308513b4f7
+          gh api repos/zel0th/Folio/actions/runs/52527700934 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          gh api repos/zel0th/Folio/actions/runs/52527700934/jobs > jobs.json
+          jq -e 'any(.jobs[]; .id == 162715863958 and .name == "macos-26-regression" and .conclusion == "success") and any(.jobs[]; .id == 162715864273 and .name == "macos-27-preview" and .conclusion == "success")' jobs.json >/dev/null
+          gh api repos/zel0th/Folio/actions/artifacts/18148449365 > meta.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 52527700934 and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 288112164 and .digest == "sha256:cc50d489a80120b43a5505c4fbf6ba5a5e976bef9c90b2f631e7008299a57276"' meta.json >/dev/null
+          gh api repos/zel0th/Folio/actions/artifacts/18148449365/zip > preview.zip
+          echo 'cc50d489a80120b43a5505c4fbf6ba5a5e976bef9c90b2f631e7008299a57276  preview.zip' | sha256sum -c
+          unzip -tq preview.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == ['Folio-0.4.11-macOS-arm64.zip','SHA256SUMS.txt'], z.namelist()
+              z.extractall('release')
+          PY
+          cd release
+          test "$(wc -l < SHA256SUMS.txt)" = 1
+          grep -Ex '[0-9a-f]{64}  Folio-0\.4\.11-macOS-arm64\.zip' SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Folio-0.4.11-macOS-arm64.zip
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('Folio-0.4.11-macOS-arm64.zip') as z:
+              root='Folio-0.4.11/Folio.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleShortVersionString']=='0.4.11', p['CFBundleShortVersionString']
+              assert root+'MacOS/Folio' in z.namelist()
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+          PY
+          cd ..
+          gh api repos/zel0th/Folio/actions/artifacts/18148908257/zip > layouts.zip
+          echo 'de594c3876d3727e05afe689c4b14c2993639eb905b1aab707cad7fa9bfe4d0e  layouts.zip' | sha256sum -c
+          unzip -tq layouts.zip
+          unzip -p layouts.zip source-editor-line-navigation.png > release/source-editor-line-navigation.png
+          unzip -p layouts.zip source-editor-scrolled-gutter.png > release/source-editor-scrolled-gutter.png
+          file release/*.png
+          test -s release/source-editor-line-navigation.png
+          test -s release/source-editor-scrolled-gutter.png
+      - name: Create and validate draft before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.4.11
+          sha=3bce514d6ee08fc024657f980b05e5308513b4f7
+          # Refuse to replace an existing release or tag.
+          if gh release view "$tag" >/dev/null 2>&1 || gh api repos/zel0th/Folio/git/ref/tags/"$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - Номера логических строк в редакторе и положение курсора в строке состояния.
+          - Переход к строке и столбцу через ⌘L, выделение текущей строки, парных XHTML-тегов и скобок CSS/JavaScript.
+          - Маркеры EPUBCheck на полях редактора с переходом к конкретному замечанию. Устаревшие маркеры скрываются после изменения черновика.
+          - Исправлено отображение исходного текста рядом с полями редактора, в том числе при прокрутке.
+
+          ## English
+          - Logical line numbers, cursor line and column, ⌘L go-to-line/column, current-line and matching XHTML tag/CSS/JS bracket highlighting.
+          - Clickable EPUBCheck report markers; stale diagnostics are hidden after draft edits.
+          - Fixed AppKit gutter drawing and source visibility during scrolling.
+
+          ## Screenshots / Скриншоты
+          Actual native macOS 27 screenshots using synthetic books.
+          ![Source editor and EPUBCheck marker](https://github.com/zel0th/Folio/releases/download/v0.4.11/source-editor-line-navigation.png)
+          ![Scrolled source editor with aligned line numbers](https://github.com/zel0th/Folio/releases/download/v0.4.11/source-editor-scrolled-gutter.png)
+
+          ## Verification
+          [Native macOS 26 and 27 checks](https://github.com/zel0th/Folio/actions/runs/52527700934) passed using separate Apple Silicon builds from the identical source commit. 471/471 exact EPUBCheck reports per platform, 38 bundled checker tests, 18 layout cycles per platform and native source visibility and scroll alignment. Synthetic fixtures only. The downloadable archive is the verified macOS 27 CI build.
+          Apple Silicon, macOS 14+ deployment target (tested on macOS 26 and 27). Ad hoc signed, not Apple-notarized. Corresponding source and notices included.
+          NOTES
+          gh release create "$tag" release/Folio-0.4.11-macOS-arm64.zip release/SHA256SUMS.txt release/source-editor-line-navigation.png release/source-editor-scrolled-gutter.png --target "$sha" --title 'Folio 0.4.11 — Source editor' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/Folio/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.4.11" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api repos/zel0th/Folio/releases/"$rid"/assets > assets.json
+          jq -e 'length == 4 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease
+          gh api repos/zel0th/Folio/releases/tags/"$tag" --jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}'
