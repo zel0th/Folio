@@ -133,6 +133,27 @@ public final class EPUBDocument {
         archive.entries[path] = data
     }
 
+    /// Apply a reviewed set of text edits as one in-memory transaction.
+    /// A rejected XML resource restores the original archive bytes, not a
+    /// re-encoded approximation of the preceding resources.
+    public var allowsAutomaticFormatting: Bool { archive.entries["META-INF/signatures.xml"] == nil }
+
+    public func replaceTextBatch(_ values: [(path: String, text: String)]) throws {
+        guard allowsAutomaticFormatting else { throw EPUBError.invalid("Форматирование EPUB с цифровой подписью недоступно.") }
+        let originalArchive = archive
+        do {
+            for value in values {
+                try updateText(value.text, for: value.path)
+                guard archive.entries[value.path] == Data(value.text.utf8) else {
+                    throw EPUBError.invalid("Форматирование потребовало бы изменения кодировки ресурса.")
+                }
+            }
+        } catch {
+            archive = originalArchive
+            throw error
+        }
+    }
+
     /// Renaming remains within a resource's directory and retains its extension. All static
     /// references are rewritten together; unsupported scripted links abort the transaction.
     @discardableResult

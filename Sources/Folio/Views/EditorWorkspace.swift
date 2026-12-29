@@ -352,9 +352,14 @@ private struct ResourceEditor: View {
 
     private var optimizationButtons: some View {
         Group {
-            Button { editor.optimizeCurrent(); if editor.errorMessage == nil { presentedSheet = .optimization } } label: { Label(L("Оптимизировать файл"), systemImage: "wand.and.stars") }
+            Button { editor.optimizeCurrent(); if editor.optimizationPreview != nil { presentedSheet = .optimization } } label: { Label(L("Форматировать файл"), systemImage: "text.alignleft") }
                 .disabled(selected?.isEditable != true)
-            Button { editor.optimizeAll(); if editor.errorMessage == nil { presentedSheet = .optimization } } label: { Label(L("Оптимизировать книгу"), systemImage: "books.vertical") }
+                .help(L("Предпросмотр форматирования текущего файла (⌥⌘F)"))
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .accessibilityIdentifier("format-current")
+            Button { editor.optimizeAll(); if editor.optimizationPreview != nil { presentedSheet = .optimization } } label: { Label(L("Форматировать книгу"), systemImage: "books.vertical") }
+                .disabled(!editor.resources.contains(where: \.isEditable))
+                .accessibilityIdentifier("format-book")
         }
     }
     @ViewBuilder private var previewControls: some View {

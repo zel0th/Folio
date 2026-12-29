@@ -112,20 +112,64 @@ struct LibraryRegression {
         if let binary = editor.resources.first(where: { !$0.isEditable }) {
             editor.selectResource(binary.id)
             try require(editor.errorMessage == nil && editor.selectedResource == binary.id && editor.sourceText.isEmpty, "Binary resource selection")
+            let bytes = try editor.document.data(for: binary.id)
+            let wasDirty = editor.isDirty
+            let beforeMarkers = editor.changedResourceIDs
             editor.optimizeAll()
-            try require(editor.errorMessage == nil, "Optimization while binary selected")
+            try require(editor.errorMessage == nil && editor.optimizationPreview != nil, "Formatting preview while binary selected")
+            try require(editor.selectedResource == binary.id && editor.sourceText.isEmpty && editor.isDirty == wasDirty && editor.changedResourceIDs == beforeMarkers, "Book preview cannot change selection or draft flags")
+            try require(try editor.document.data(for: binary.id) == bytes, "Formatting preview preserves binary resource")
+            editor.cancelOptimizationPreview()
         }
         let chapter = editor.document.readingOrder[0]
         editor.selectResource(chapter.id)
         if let css = editor.resources.first(where: { $0.mediaType == "text/css" }) {
             editor.selectResource(css.id)
-            editor.sourceText = "body{color:red;margin:0;}"
-            editor.commitSource()
+            let beforeBytes = try editor.document.data(for: css.id)
+            let compact = "body{color :red;margin:0;}"
+            editor.sourceText = compact
+            let beforeMarkers = editor.changedResourceIDs
             editor.optimizeCurrent()
-            try require(editor.optimizationChanges.contains(where: { $0.path == css.id && $0.before == "body{color:red;margin:0;}" && $0.after.contains("\n") }), "Optimization exposes exact changes")
-            try require(editor.changedResourceIDs.contains(css.id), "Changed file marked")
+            try require(editor.optimizationPreview?.contains(where: { $0.path == css.id && $0.before == compact && $0.after.contains("color: red;") }) == true, "Preview exposes exact before/after")
+            try require(editor.sourceText == compact && editor.changedResourceIDs == beforeMarkers && editor.optimizationChanges.isEmpty, "Preview cannot change live source, flags or Undo")
+            try require(try editor.document.data(for: css.id) == beforeBytes, "Preview does not commit an unsaved draft")
+            editor.cancelOptimizationPreview()
+            try require(editor.optimizationPreview == nil && editor.sourceText == compact && (try editor.document.data(for: css.id)) == beforeBytes, "Cancel is lossless")
+            editor.optimizeCurrent()
+            editor.sourceText = compact + "p{color:blue}"
+            try require(!editor.applyOptimizationPreview() && editor.errorMessage != nil, "Stale plan refused")
+            try require(try editor.document.data(for: css.id) == beforeBytes, "Stale preview must not even commit the source draft")
+            editor.errorMessage = nil
+            editor.sourceText = compact
+            editor.optimizeCurrent()
+            try require(editor.applyOptimizationPreview(), "Apply reviewed formatting")
+            try require(editor.optimizationChanges.contains(where: { $0.path == css.id && $0.before == compact && $0.after.contains("\n") }), "Applied change remains available for Undo")
+            try require(editor.changedResourceIDs.contains(css.id) && editor.sourceText.contains("color: red;"), "Changed file marked")
+            editor.optimizeCurrent()
+            try require(editor.optimizationPreview?.isEmpty == true && !editor.optimizationChanges.isEmpty, "Idempotent preview must not lose prior Undo")
+            editor.cancelOptimizationPreview()
             editor.undoOptimization()
-            try require(editor.sourceText == "body{color:red;margin:0;}", "Optimization can be undone")
+            try require(editor.sourceText == compact && editor.isDirty, "Undo preserves prior unsaved manual draft")
+            // Formatting a separate clean session then undoing it returns to clean;
+            // this does not change the user's on-disk EPUB.
+            let clean = try BookEditor(url: original)
+            clean.optimizeAll()
+            if clean.optimizationPreview?.isEmpty == false {
+                try require(!clean.isDirty && clean.applyOptimizationPreview(), "Clean book batch preview/apply")
+                try require(clean.isDirty, "Applying batch dirties draft")
+                clean.undoOptimization()
+                try require(!clean.isDirty, "Undo formatting-only batch restores clean status")
+            }
+            clean.cancelOptimizationPreview()
+            let oldCSS = try editor.document.data(for: css.id)
+            let oldChapter = try editor.document.data(for: chapter.id)
+            do {
+                try editor.document.replaceTextBatch([(path: css.id, text: "P{color:green}"), (path: chapter.id, text: "<broken>")])
+                try require(false, "Invalid XML batch must fail")
+            } catch {
+                try require((try editor.document.data(for: css.id)) == oldCSS && (try editor.document.data(for: chapter.id)) == oldChapter, "Failed batch rolls back exact resource bytes")
+            }
+            try require(try Data(contentsOf: original) == originalBytes, "Preview, apply and Undo never write the EPUB before Save")
             editor.selectResource(chapter.id)
         }
         let changedText = editor.sourceText.replacingOccurrences(of: "</body>", with: "<p>Integration change.</p></body>")

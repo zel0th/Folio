@@ -641,6 +641,7 @@ final class BookEditor: ObservableObject {
     @Published var errorMessage: String?
     @Published var workspaceTab = "metadata"
     @Published var changedResourceIDs: Set<String> = []
+    @Published private(set) var optimizationPreview: [ResourceChange]?
     @Published var optimizationChanges: [ResourceChange] = []
     @Published var optimizationMessage = ""
     @Published var previewRevision = 0
@@ -660,6 +661,9 @@ final class BookEditor: ObservableObject {
     private var loadedSource = ""
     private var loading = false
     private var preOptimizationChangedIDs: Set<String> = []
+    private var preOptimizationWasDirty = true
+    private var preOptimizationMetadata: BookMetadata?
+    private var preOptimizationCover: Data?
     var resources: [EPUBResource] { document.resources }
 
     init(url: URL, savedFrom previous: BookEditor? = nil) throws {
@@ -843,68 +847,134 @@ final class BookEditor: ObservableObject {
 
     func optimizeCurrent() {
         guard let resource = resources.first(where: { $0.id == selectedResource && $0.isEditable }) else { return }
-        optimize([resource])
+        previewFormatting([resource])
     }
 
     func optimizeAll() {
-        optimize(resources.filter(\.isEditable))
+        previewFormatting(resources.filter(\.isEditable))
     }
 
-    private func optimize(_ targets: [EPUBResource]) {
+    private func previewFormatting(_ targets: [EPUBResource]) {
+        optimizationPreview = nil
+        errorMessage = nil
         do {
-            try commitSourceThrowing()
+            guard document.allowsAutomaticFormatting else { throw FolioError.message(L("Форматирование EPUB с цифровой подписью недоступно.")) }
             var changes: [ResourceChange] = []
-            let previousMarkers = changedResourceIDs
+            var previewBytes = 0
+            var considered = Set<String>()
             for resource in targets {
-                let text = try document.text(for: resource.id)
+                guard considered.insert(resource.id).inserted,
+                      let stored = try? document.text(for: resource.id),
+                      let bytes = try? document.data(for: resource.id) else { continue }
+                // Never turn a formatting operation into a silent encoding conversion.
+                // UTF-16 or a non-roundtrippable source remains available for manual editing.
+                guard bytes == Data(stored.utf8) else { continue }
+                let text = selectedResource == resource.id ? sourceText : stored
                 let optimized = EPUBOptimizer.optimize(text, mediaType: resource.mediaType)
-                if optimized != text { changes.append(ResourceChange(path: resource.id, before: text, after: optimized)) }
-            }
-            var applied: [ResourceChange] = []
-            do {
-                for change in changes {
-                    try document.updateText(change.after, for: change.path)
-                    applied.append(change)
+                guard optimized != text else { continue }
+                previewBytes += text.utf8.count + optimized.utf8.count
+                guard previewBytes <= 16 * 1024 * 1024 else {
+                    throw FolioError.message(L("Слишком большой объём форматирования. Обработайте отдельные файлы."))
                 }
-            } catch {
-                for change in applied { try? document.updateText(change.before, for: change.path) }
-                throw error
+                changes.append(ResourceChange(path: resource.id, before: text, after: optimized))
             }
+            // In particular, do not commit an unsaved source draft, modify dirty
+            // flags, reset an existing undo batch or write an EPUB during preview.
+            optimizationPreview = changes
+        } catch { errorMessage = L(error.localizedDescription) }
+    }
+
+    func cancelOptimizationPreview() {
+        optimizationPreview = nil
+    }
+
+    @discardableResult
+    func applyOptimizationPreview() -> Bool {
+        guard let changes = optimizationPreview, !changes.isEmpty else { return false }
+        do {
+            // Validate against the live draft, including edits made since preview.
+            // A stale plan never clobbers a modified resource.
+            for change in changes {
+                let live: String
+                if selectedResource == change.path { live = sourceText }
+                else { live = try document.text(for: change.path) }
+                guard live.utf8.elementsEqual(change.before.utf8) else {
+                    throw FolioError.message(L("Файл изменён после предпросмотра. Повторите форматирование."))
+                }
+            }
+            try commitSourceThrowing()
+            for change in changes {
+                guard try document.text(for: change.path).utf8.elementsEqual(change.before.utf8) else {
+                    throw FolioError.message(L("Файл изменён после предпросмотра. Повторите форматирование."))
+                }
+            }
+            let previousMarkers = changedResourceIDs
+            let previousDirty = isDirty
+            let previousMetadata = metadata
+            let previousCover = coverData
+            try document.replaceTextBatch(changes.map { (path: $0.path, text: $0.after) })
             optimizationChanges = changes
+            optimizationPreview = nil
             preOptimizationChangedIDs = previousMarkers
-            optimizationMessage = changes.isEmpty ? L("Форматирование уже соответствует выбранным правилам.") : LFormat("Изменено файлов: %d", changes.count)
+            preOptimizationWasDirty = previousDirty
+            preOptimizationMetadata = previousMetadata
+            preOptimizationCover = previousCover
+            optimizationMessage = LFormat("Изменено файлов: %d", changes.count)
             changedResourceIDs.formUnion(changes.map(\.path))
-            if let path = selectedResource, resources.contains(where: { $0.id == path && $0.isEditable }) {
-                loading = true
-                sourceText = try document.text(for: path)
-                loadedSource = sourceText
-                loading = false
-            }
-            if !changes.isEmpty { isDirty = true }
+            try reloadFormattedSource()
+            isDirty = true
             issues = document.validate()
             updatePreview()
-        } catch { loading = false; errorMessage = L(error.localizedDescription) }
+            return true
+        } catch {
+            loading = false
+            optimizationPreview = nil
+            errorMessage = L(error.localizedDescription)
+            return false
+        }
+    }
+
+    private func reloadFormattedSource() throws {
+        if let path = selectedResource, resources.contains(where: { $0.id == path && $0.isEditable }) {
+            loading = true
+            sourceText = try document.text(for: path)
+            loadedSource = sourceText
+            loading = false
+        }
     }
 
     func undoOptimization() {
         do {
-            try commitSourceThrowing()
+            guard !optimizationChanges.isEmpty else { return }
             for change in optimizationChanges {
-                guard try document.text(for: change.path) == change.after else {
+                let live: String
+                if selectedResource == change.path { live = sourceText }
+                else { live = try document.text(for: change.path) }
+                guard live.utf8.elementsEqual(change.after.utf8) else {
                     throw FolioError.message(L("После оптимизации файл был отредактирован. Отмена оптимизации могла бы удалить эти правки."))
                 }
             }
-            for change in optimizationChanges { try document.updateText(change.before, for: change.path) }
+            try commitSourceThrowing()
+            for change in optimizationChanges {
+                guard try document.text(for: change.path).utf8.elementsEqual(change.after.utf8) else {
+                    throw FolioError.message(L("После оптимизации файл был отредактирован. Отмена оптимизации могла бы удалить эти правки."))
+                }
+            }
+            try document.replaceTextBatch(optimizationChanges.map { (path: $0.path, text: $0.before) })
             changedResourceIDs.subtract(optimizationChanges.map(\.path))
             changedResourceIDs.formUnion(preOptimizationChangedIDs)
+            // Preserve any other draft changes; only a formatting-only batch can
+            // return a previously clean editor to the clean state.
+            let restoredClean = !preOptimizationWasDirty && changedResourceIDs.isEmpty &&
+                metadata == preOptimizationMetadata && coverData == preOptimizationCover
             optimizationChanges = []
+            optimizationPreview = nil
             optimizationMessage = L("Оптимизация отменена.")
-            if let path = selectedResource, resources.contains(where: { $0.id == path && $0.isEditable }) {
-                loading = true
-                sourceText = try document.text(for: path)
-                loadedSource = sourceText
-                loading = false
-            }
+            preOptimizationMetadata = nil
+            preOptimizationCover = nil
+            try reloadFormattedSource()
+            if restoredClean { isDirty = false }
+            issues = document.validate()
             updatePreview()
         } catch { loading = false; errorMessage = L(error.localizedDescription) }
     }
@@ -946,6 +1016,7 @@ final class BookEditor: ObservableObject {
             changedResourceIDs.remove(path)
             changedResourceIDs.formUnion(changes.filter { $0 != path })
             optimizationChanges = []
+            optimizationPreview = nil
             coverData = document.coverData
             isDirty = true
             issues = document.validate()
@@ -976,6 +1047,7 @@ final class BookEditor: ObservableObject {
                 }
             }
             optimizationChanges = []
+            optimizationPreview = nil
             isDirty = true
             let selected = selectedResource == path ? destination : selectedResource
             if let selected, let resource = resources.first(where: { $0.id == selected }) {

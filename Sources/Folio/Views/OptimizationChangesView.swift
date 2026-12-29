@@ -7,29 +7,51 @@ struct OptimizationChangesView: View {
     let onClose: () -> Void
     @FolioState private var selectedID: String?
 
+    private var isPreview: Bool { editor.optimizationPreview != nil }
+    private var changes: [ResourceChange] { editor.optimizationPreview ?? editor.optimizationChanges }
     private var selected: ResourceChange? {
-        editor.optimizationChanges.first { $0.id == selectedID } ?? editor.optimizationChanges.first
+        changes.first { $0.id == selectedID } ?? changes.first
+    }
+    private func close() {
+        editor.cancelOptimizationPreview()
+        onClose()
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(L("Изменения после оптимизации")).font(.title2.weight(.semibold))
-                    Text(editor.optimizationMessage).foregroundStyle(.secondary).font(.subheadline)
+                    Text(L(isPreview ? "Предпросмотр форматирования" : "Изменения после оптимизации")).font(.title2.weight(.semibold))
+                    Text(isPreview ? LFormat("Файлов на проверку: %d", changes.count) : editor.optimizationMessage)
+                        .foregroundStyle(.secondary).font(.subheadline)
                 }
                 Spacer()
-                Button(L("Отменить оптимизацию")) { editor.undoOptimization(); onClose() }
-                    .disabled(editor.optimizationChanges.isEmpty)
-                Button(L("Готово")) { onClose() }.keyboardShortcut(.defaultAction)
+                if isPreview {
+                    Button(L("Отмена"), role: .cancel, action: close)
+                        .keyboardShortcut(.cancelAction)
+                    if changes.isEmpty {
+                        Button(L("Готово"), action: close).keyboardShortcut(.defaultAction)
+                    } else {
+                        Button(L("Применить изменения")) {
+                            _ = editor.applyOptimizationPreview()
+                            close()
+                        }
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("format-apply")
+                    }
+                } else {
+                    Button(L("Отменить оптимизацию")) { editor.undoOptimization(); close() }
+                        .disabled(editor.optimizationChanges.isEmpty)
+                    Button(L("Готово"), action: close).keyboardShortcut(.defaultAction)
+                }
             }.padding(20)
             Divider()
-            if editor.optimizationChanges.isEmpty {
-                ContentUnavailableView(L("Изменений нет"), systemImage: "checkmark.circle", description: Text(L("Файлы уже отформатированы.")))
+            if changes.isEmpty {
+                ContentUnavailableView(L("Изменений нет"), systemImage: "checkmark.circle", description: Text(L("Безопасных изменений не найдено. Неоднозначные конструкции не изменяются.")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
-                    List(editor.optimizationChanges, selection: $selectedID) { change in
+                    List(changes, selection: $selectedID) { change in
                         Label(change.path, systemImage: "doc.badge.ellipsis")
                             .font(.caption).lineLimit(3).padding(.vertical, 5).tag(change.id)
                     }.frame(minWidth: 170, idealWidth: 210, maxWidth: 300)
@@ -46,12 +68,13 @@ struct OptimizationChangesView: View {
                 Label(L("Удалённые строки"), systemImage: "minus").foregroundStyle(.red)
                 Label(L("Добавленные строки"), systemImage: "plus").foregroundStyle(.green)
                 Spacer()
-                Text(L("Изменения сохраняются в EPUB по команде «Сохранить».")).foregroundStyle(.secondary)
+                Text(L(isPreview ? "До применения файлы не меняются. Запись в EPUB — только по команде «Сохранить»." : "Изменения сохраняются в EPUB по команде «Сохранить».")).foregroundStyle(.secondary)
             }.font(.caption).padding(12)
         }
         .frame(minWidth: 780, idealWidth: 1040, maxWidth: .infinity, minHeight: 540, idealHeight: 680, maxHeight: .infinity)
-        .onExitCommand(perform: onClose)
-        .onAppear { selectedID = editor.optimizationChanges.first?.id }
+        .onExitCommand(perform: close)
+        .onAppear { selectedID = changes.first?.id }
+        .onDisappear { editor.cancelOptimizationPreview() }
     }
 }
 

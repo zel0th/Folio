@@ -304,6 +304,17 @@ EPUB содержит цифровую подпись. Удаление ресу
 Выберите XHTML или CSS в списке слева.|Select XHTML or CSS in the list on the left.|Wählen Sie links XHTML oder CSS aus.|Sélectionnez un fichier XHTML ou CSS à gauche.|Seleccione XHTML o CSS en la lista de la izquierda.
 Оптимизация|Formatting|Formatierung|Mise en forme|Formato
 Оптимизировать|Format|Formatieren|Mettre en forme|Formatear
+Форматировать файл|Format file|Datei formatieren|Formater le fichier|Formatear archivo
+Форматировать книгу|Format book|Buch formatieren|Formater le livre|Formatear libro
+Предпросмотр форматирования текущего файла (⌥⌘F)|Preview current file formatting (⌥⌘F)|Vorschau der Dateiformatierung (⌥⌘F)|Aperçu de la mise en forme du fichier (⌥⌘F)|Vista previa del formato del archivo (⌥⌘F)
+Предпросмотр форматирования|Formatting preview|Formatierungsvorschau|Aperçu de la mise en forme|Vista previa del formato
+Файлов на проверку: %d|Files to review: %d|Zu prüfende Dateien: %d|Fichiers à vérifier : %d|Archivos por revisar: %d
+Безопасных изменений не найдено. Неоднозначные конструкции не изменяются.|No safe changes found. Ambiguous constructs remain unchanged.|Keine sicheren Änderungen gefunden. Mehrdeutige Konstruktionen bleiben unverändert.|Aucune modification sûre trouvée. Les constructions ambiguës restent inchangées.|No se encontraron cambios seguros. Las construcciones ambiguas no se modifican.
+До применения файлы не меняются. Запись в EPUB — только по команде «Сохранить».|Files remain unchanged until Apply. The EPUB is written only on Save.|Dateien bleiben bis zum Anwenden unverändert. Die EPUB-Datei wird nur beim Sichern geschrieben.|Les fichiers restent inchangés avant application. L’EPUB n’est écrit qu’à l’enregistrement.|Los archivos no cambian hasta aplicar. El EPUB solo se escribe al guardar.
+Файл изменён после предпросмотра. Повторите форматирование.|The file changed after preview. Preview formatting again.|Die Datei wurde nach der Vorschau geändert. Erstellen Sie die Formatierungsvorschau erneut.|Le fichier a changé après l’aperçu. Relancez l’aperçu de mise en forme.|El archivo cambió tras la vista previa. Vuelve a obtener una vista previa del formato.
+Слишком большой объём форматирования. Обработайте отдельные файлы.|Too much text to format at once. Format individual files.|Zu viel Text zum gleichzeitigen Formatieren. Formatieren Sie einzelne Dateien.|Trop de texte pour une mise en forme simultanée. Formatez les fichiers séparément.|Demasiado texto para formatear a la vez. Formatea archivos individuales.
+Форматирование EPUB с цифровой подписью недоступно.|Formatting digitally signed EPUBs is unavailable.|Digital signierte EPUB-Dateien können nicht formatiert werden.|La mise en forme des EPUB signés numériquement n’est pas disponible.|No se pueden formatear EPUB con firma digital.
+Форматирование потребовало бы изменения кодировки ресурса.|Formatting would require changing the resource encoding.|Die Formatierung würde die Änderung der Ressourcencodierung erfordern.|La mise en forme nécessiterait de modifier l’encodage de la ressource.|El formato requeriría cambiar la codificación del recurso.
 Оптимизировать файл|Format file|Datei formatieren|Formater le fichier|Formatear archivo
 Оптимизировать книгу|Format book|Buch formatieren|Formater le livre|Formatear libro
 Оптимизировать текущий файл|Format current file|Aktuelle Datei formatieren|Formater le fichier actuel|Formatear archivo actual

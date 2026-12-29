@@ -584,6 +584,27 @@ private final class LayoutRegressionDriver: ObservableObject {
                 let sourceMidY = source.convert(NSPoint(x: fragment.midX, y: fragment.midY), to: nil).y
                 try require(abs(gutterMidY - sourceMidY) < 1.5 && source.activeLine == 80, "Scrolled gutter aligns with native text fragment")
                 try await captureContent(of: window, name: "source-editor-scrolled-gutter")
+                // The actual formatting review view must show a native
+                // before/after comparison without changing the live source.
+                let formatFixture = #"<html xmlns="http://www.w3.org/1999/xhtml"><body><div id = 'sample'><p>one <em>two</em> three</p><p>four</p></div></body></html>"#
+                editor.sourceText = formatFixture
+                editor.optimizeCurrent()
+                try require(editor.optimizationPreview?.first?.after.contains("<div id='sample'>\n") == true, "Source formatting preview exposes real structural changes")
+                try require(editor.sourceText == formatFixture, "Showing a formatting preview must not modify source")
+                let formatWindow = NSWindow(contentRect: NSRect(x: 60, y: 80, width: 1040, height: 640),
+                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                formatWindow.isReleasedWhenClosed = false
+                formatWindow.tabbingMode = .disallowed
+                formatWindow.appearance = NSAppearance(named: .aqua)
+                formatWindow.title = "Folio formatting preview regression"
+                formatWindow.contentView = NSHostingView(rootView: OptimizationChangesView(editor: editor, onClose: {}))
+                formatWindow.makeKeyAndOrderFront(nil)
+                try await settle(180)
+                try await captureContent(of: formatWindow, name: "source-formatting-preview")
+                try require(editor.sourceText == formatFixture && editor.optimizationPreview?.isEmpty == false, "Native review view does not apply formatting")
+                formatWindow.close()
+                editor.cancelOptimizationPreview()
+                window.makeKeyAndOrderFront(nil)
                 editor.sourceText = original
                 try await settle()
                 SourceCheckMarkers.shared.forget(bookURL)
