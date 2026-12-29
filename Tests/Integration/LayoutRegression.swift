@@ -431,7 +431,12 @@ private final class LayoutRegressionDriver: ObservableObject {
                 source.displayIfNeeded()
                 try await settle(400)
                 let clip = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
-                print("SOURCE VISUAL: sourceFrame=\(source.frame) visible=\(source.visibleRect) clip=\(clip) used=\(manager.usedRect(for: container)) glyphs=\(manager.numberOfGlyphs) origin=\(source.textContainerOrigin)")
+                let rulerWindowRect = ruler.convert(ruler.bounds, to: nil)
+                let visibleTextRect = source.convert(source.visibleRect, to: nil).intersection(clip)
+                let firstGlyphRect = manager.boundingRect(forGlyphRange: NSRange(location: 0, length: min(12, manager.numberOfGlyphs)), in: container)
+                    .offsetBy(dx: source.textContainerOrigin.x, dy: source.textContainerOrigin.y)
+                let firstGlyphWindowRect = source.convert(firstGlyphRect, to: nil)
+                print("SOURCE VISUAL: sourceFrame=\(source.frame) visible=\(source.visibleRect) clip=\(clip) used=\(manager.usedRect(for: container)) glyphs=\(manager.numberOfGlyphs) origin=\(source.textContainerOrigin) ruler=\(rulerWindowRect) textWindowRect=\(visibleTextRect) glyphWindowRect=\(firstGlyphWindowRect)")
                 try require(manager.numberOfGlyphs > 0 && clip.width > 40 && clip.height > 40 && source.visibleRect.width > 0 && source.visibleRect.height > 0, "Source layout must have visible glyphs")
                 try await captureContent(of: window, name: "source-editor-line-navigation")
                 let png = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
@@ -444,8 +449,22 @@ private final class LayoutRegressionDriver: ObservableObject {
                 // Window Server PNG rows start at the top. Restrict to the
                 // first 100 points of the NSTextView viewport, excluding
                 // the ruler, scrollers, divider and surrounding controls.
-                let inkRect = NSRect(x: clip.minX + 6, y: clip.maxY - min(100, clip.height),
-                                     width: max(1, clip.width - 12), height: min(94, clip.height - 6))
+                // Do not assume the clip excludes the ruler: AppKit may
+                // overlay it. The prior 116-pixel pass counted the ruler.
+                let inkLeft = max(visibleTextRect.minX, rulerWindowRect.maxX) + 6
+                let inkRight = visibleTextRect.maxX - 6
+                let inkTop = visibleTextRect.maxY - 6
+                let inkBottom = max(visibleTextRect.minY + 6, inkTop - 94)
+                try require(inkRight > inkLeft + 20 && inkTop > inkBottom + 20,
+                            "Code viewport must have space outside the ruler")
+                let inkRect = NSRect(x: inkLeft, y: inkBottom, width: inkRight - inkLeft, height: inkTop - inkBottom)
+                try require(!inkRect.intersects(rulerWindowRect), "Pixel gate must exclude line numbers and diagnostics")
+                if let localBitmap = source.bitmapImageRepForCachingDisplay(in: source.visibleRect.intersection(source.bounds)) {
+                    source.cacheDisplay(in: source.visibleRect.intersection(source.bounds), to: localBitmap)
+                    if let imageData = localBitmap.representation(using: .png, properties: [:]) {
+                        try imageData.write(to: png.deletingLastPathComponent().appendingPathComponent("source-editor-local-render.png"))
+                    }
+                }
                 let x0 = max(0, Int(inkRect.minX * sx)), x1 = min(bitmap.pixelsWide, Int(inkRect.maxX * sx))
                 let y0 = max(0, Int((window.frame.height - inkRect.maxY) * sy)), y1 = min(bitmap.pixelsHigh, Int((window.frame.height - inkRect.minY) * sy))
                 try require(x1 > x0 && y1 > y0, "Code-only pixel crop must be inside the captured window")

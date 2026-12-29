@@ -41,7 +41,13 @@ struct SourceCodeEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        // Start with a positive viewport and use traditional ruler tiling.
+        // Automatic content insets can place the clip under an overlay ruler
+        // while the document is being sized by the SwiftUI split view.
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        scroll.contentView.automaticallyAdjustsContentInsets = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
@@ -53,7 +59,7 @@ struct SourceCodeEditor: NSViewRepresentable {
         let container = NSTextContainer(size: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
-        let editor = SourceTextView(frame: .zero, textContainer: container)
+        let editor = SourceTextView(frame: NSRect(origin: .zero, size: scroll.contentSize), textContainer: container)
         editor.ownedStorage = storage
         editor.isRichText = false
         editor.isEditable = true
