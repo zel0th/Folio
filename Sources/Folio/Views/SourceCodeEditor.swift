@@ -226,6 +226,7 @@ struct SourceCodeEditor: NSViewRepresentable {
             super.init(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
             addSubview(scroll)
             addSubview(gutter)
+            gutter.clipsToBounds = true
             gutter.widthDidChange = { [weak self] in self?.needsLayout = true }
             needsLayout = true
         }
@@ -273,8 +274,15 @@ struct SourceCodeEditor: NSViewRepresentable {
         }
 
         override func draw(_ rect: NSRect) {
+            // Since macOS 14, NSView's dirty rectangle may extend beyond
+            // its bounds. Never allow a gutter repaint to cover the editor.
+            let dirty = rect.intersection(bounds)
+            guard !dirty.isEmpty else { return }
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSBezierPath(rect: bounds).addClip()
             (background.blended(withFraction: 0.045, of: foreground) ?? background).setFill()
-            rect.fill()
+            dirty.fill()
             rows.removeAll(keepingCapacity: true)
             guard let editor, let lineIndex, let manager = editor.layoutManager, let container = editor.textContainer else { return }
             let visible = editor.visibleRect
@@ -313,7 +321,7 @@ struct SourceCodeEditor: NSViewRepresentable {
                 }
             }
             foreground.withAlphaComponent(0.13).setFill()
-            NSRect(x: bounds.maxX - 1, y: rect.minY, width: 1, height: rect.height).fill()
+            NSRect(x: bounds.maxX - 1, y: dirty.minY, width: 1, height: dirty.height).fill()
         }
 
         override func mouseDown(with event: NSEvent) {

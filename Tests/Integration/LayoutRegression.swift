@@ -402,6 +402,7 @@ private final class LayoutRegressionDriver: ObservableObject {
                       let index = source.lineIndex else { throw FolioError.message("Missing native source ruler") }
                 let ruler = host.gutter
                 try require(!scroll.hasVerticalRuler && !ruler.isHidden && ruler.bounds.width >= 40 && host.showsGutter, "Independent line gutter visible")
+                try require(ruler.clipsToBounds, "Gutter drawing must be clipped to its bounds on macOS 14 and later")
                 try require(!ruler.convert(ruler.bounds, to: nil).intersects(scroll.contentView.convert(scroll.contentView.bounds, to: nil)), "Gutter and clip must occupy separate horizontal regions")
                 try require(ruler.diagnosticCount == 1, "Saved report marker must be present in exact resource")
                 if let lineTwo = index.start(of: 2) {
@@ -582,6 +583,7 @@ private final class LayoutRegressionDriver: ObservableObject {
                 let gutterMidY = ruler.convert(NSPoint(x: row.midX, y: row.midY), to: nil).y
                 let sourceMidY = source.convert(NSPoint(x: fragment.midX, y: fragment.midY), to: nil).y
                 try require(abs(gutterMidY - sourceMidY) < 1.5 && source.activeLine == 80, "Scrolled gutter aligns with native text fragment")
+                try await captureContent(of: window, name: "source-editor-scrolled-gutter")
                 editor.sourceText = original
                 try await settle()
                 SourceCheckMarkers.shared.forget(bookURL)
