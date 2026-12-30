@@ -71,6 +71,14 @@ func runOptimizerRegressions() throws {
         try check(preserveResult.contains(exact), "Protected markup element modified")
     }
     try idempotent(preserve, "application/xhtml+xml")
+    for spaceAttribute in [#"xml:space="preser&#118;e""#, "xml:space = 'preser&#x76;e'", #"xml:space="default""#] {
+        let subtree = "<div " + spaceAttribute + "><p>a</p>   <p>b</p><div><p>c</p>  <p>d</p></div></div>"
+        let input = "<html><body>" + subtree + "<section><p>outside</p><p>formatted</p></section></body></html>"
+        let result = EPUBOptimizer.optimize(input, mediaType: "application/xhtml+xml")
+        try check(result.contains(subtree), "Explicit xml:space subtree and attribute spelling must stay byte-exact")
+        try check(result.contains("<section>\n"), "Unprotected sibling must still be formatted")
+        try idempotent(input, "application/xhtml+xml")
+    }
     for malformed in ["<html><body></html>", "<html><p title='broken></p></html>", "<!--missing", "<html><![CDATA[missing"] {
         try check(EPUBOptimizer.optimize(malformed, mediaType: "application/xhtml+xml") == malformed, "Malformed markup must stay unchanged")
     }

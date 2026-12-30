@@ -383,7 +383,10 @@ public enum EPUBOptimizer {
                 guard let element = stack.popLast(), element.qualifiedName == qualifiedName else { return nil }
                 element.closing = raw
             } else {
-                let preserveSpace = raw.range(of: #"\bxml:space\s*=\s*["']preserve["']"#, options: .regularExpression) != nil
+                // XML character references in an attribute value can spell "preserve".
+                // Conservatively retain any explicit xml:space subtree (including "default")
+                // without decoding or rewriting the original attribute bytes.
+                let preserveSpace = raw.range(of: #"\bxml:space\s*="#, options: .regularExpression) != nil
                 // Explicit CSS whitespace styles and foreign qualified names are
                 // ambiguous; leave their entire subtree unchanged.
                 let whitespaceStyle = raw.range(of: #"\bwhite-space\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil
