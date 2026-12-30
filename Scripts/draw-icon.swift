@@ -32,77 +32,81 @@ func drawIcon(pixels: Int, filename: String) throws {
     tile.lineWidth = 3
     tile.stroke()
 
-    // The open pages themselves are the symbol: no square cover or inset tile.
-    // Slightly enlarge the book, preserving its bookmark and three text lines.
-    context.saveGState()
-    context.translateBy(x: 512, y: 512)
-    context.scaleBy(x: 1.17, y: 1.17)
-    context.translateBy(x: -512, y: -512)
-
-    let left = NSBezierPath()
-    left.move(to: NSPoint(x: 270, y: 720))
-    left.curve(to: NSPoint(x: 504, y: 681), controlPoint1: NSPoint(x: 348, y: 739), controlPoint2: NSPoint(x: 443, y: 729))
-    left.line(to: NSPoint(x: 504, y: 281))
-    left.curve(to: NSPoint(x: 270, y: 318), controlPoint1: NSPoint(x: 432, y: 328), controlPoint2: NSPoint(x: 354, y: 340))
-    left.close()
-    let right = NSBezierPath()
-    right.move(to: NSPoint(x: 520, y: 681))
-    right.curve(to: NSPoint(x: 754, y: 720), controlPoint1: NSPoint(x: 582, y: 729), controlPoint2: NSPoint(x: 676, y: 739))
-    right.line(to: NSPoint(x: 754, y: 318))
-    right.curve(to: NSPoint(x: 520, y: 281), controlPoint1: NSPoint(x: 668, y: 340), controlPoint2: NSPoint(x: 592, y: 328))
-    right.close()
-    // A slim, open leather/paper binding follows both leaves, rather than a
-    // rectangle behind them; the top, outer edges and bottom lip stay visible.
+    // A wide, softly bound open book, with rounded page corners and a
+    // continuous leather lip. The bookmark and three strokes identify Folio.
     let cover = NSBezierPath()
-    cover.move(to:NSPoint(x:512,y:671))
-    cover.curve(to:NSPoint(x:254,y:724),controlPoint1:NSPoint(x:441,y:732),controlPoint2:NSPoint(x:340,y:745))
-    cover.curve(to:NSPoint(x:250,y:710),controlPoint1:NSPoint(x:250,y:723),controlPoint2:NSPoint(x:250,y:715))
-    cover.line(to:NSPoint(x:250,y:310))
-    cover.curve(to:NSPoint(x:260,y:296),controlPoint1:NSPoint(x:250,y:300),controlPoint2:NSPoint(x:254,y:297))
-    cover.curve(to:NSPoint(x:512,y:267),controlPoint1:NSPoint(x:362,y:323),controlPoint2:NSPoint(x:448,y:312))
-    cover.curve(to:NSPoint(x:764,y:296),controlPoint1:NSPoint(x:576,y:312),controlPoint2:NSPoint(x:662,y:323))
-    cover.curve(to:NSPoint(x:774,y:310),controlPoint1:NSPoint(x:770,y:297),controlPoint2:NSPoint(x:774,y:300))
-    cover.line(to:NSPoint(x:774,y:710))
-    cover.curve(to:NSPoint(x:770,y:724),controlPoint1:NSPoint(x:774,y:715),controlPoint2:NSPoint(x:774,y:723))
-    cover.curve(to:NSPoint(x:512,y:671),controlPoint1:NSPoint(x:684,y:745),controlPoint2:NSPoint(x:583,y:732))
+    cover.move(to:NSPoint(x:512,y:683))
+    cover.curve(to:NSPoint(x:220,y:721),controlPoint1:NSPoint(x:427,y:720),controlPoint2:NSPoint(x:290,y:733))
+    cover.curve(to:NSPoint(x:186,y:684),controlPoint1:NSPoint(x:198,y:717),controlPoint2:NSPoint(x:186,y:705))
+    cover.line(to:NSPoint(x:186,y:349))
+    cover.curve(to:NSPoint(x:220,y:308),controlPoint1:NSPoint(x:186,y:323),controlPoint2:NSPoint(x:198,y:309))
+    cover.curve(to:NSPoint(x:473,y:306),controlPoint1:NSPoint(x:303,y:303),controlPoint2:NSPoint(x:400,y:325))
+    cover.curve(to:NSPoint(x:512,y:290),controlPoint1:NSPoint(x:489,y:302),controlPoint2:NSPoint(x:499,y:290))
+    cover.curve(to:NSPoint(x:551,y:306),controlPoint1:NSPoint(x:525,y:290),controlPoint2:NSPoint(x:535,y:302))
+    cover.curve(to:NSPoint(x:804,y:308),controlPoint1:NSPoint(x:624,y:325),controlPoint2:NSPoint(x:721,y:303))
+    cover.curve(to:NSPoint(x:838,y:349),controlPoint1:NSPoint(x:826,y:309),controlPoint2:NSPoint(x:838,y:323))
+    cover.line(to:NSPoint(x:838,y:684))
+    cover.curve(to:NSPoint(x:804,y:721),controlPoint1:NSPoint(x:838,y:705),controlPoint2:NSPoint(x:826,y:717))
+    cover.curve(to:NSPoint(x:512,y:683),controlPoint1:NSPoint(x:734,y:733),controlPoint2:NSPoint(x:597,y:720))
     cover.close()
     let bookShadow = NSShadow()
-    bookShadow.shadowColor = rgb(0.35, 0.12, 0.015, 0.29)
-    bookShadow.shadowBlurRadius = 20
-    bookShadow.shadowOffset = NSSize(width: 0, height: -12)
+    bookShadow.shadowColor = rgb(0.52, 0.18, 0.02, 0.24)
+    bookShadow.shadowBlurRadius = 22
+    bookShadow.shadowOffset = NSSize(width:0,height:-12)
     bookShadow.set()
-    rgb(0.82, 0.29, 0.015).setFill()
-    cover.fill()
-    NSShadow().set()
-    NSGradient(starting: rgb(1.0, 0.72, 0.34), ending: rgb(0.80, 0.26, 0.015))!.draw(in: cover, angle: -90)
-    cover.lineWidth=2
-    rgb(0.68, 0.21, 0.012, 0.34).setStroke()
-    cover.stroke()
-    NSGradient(starting: rgb(0.99, 0.93, 0.83), ending: rgb(1.0, 0.99, 0.96))!.draw(in: left, angle: 0)
-    NSGradient(starting: rgb(1.0, 0.95, 0.87), ending: rgb(1.0, 1.0, 0.98))!.draw(in: right, angle: 0)
+    rgb(0.96, 0.55, 0.16).setFill(); cover.fill(); NSShadow().set()
+    NSGradient(starting:rgb(1.0,0.82,0.52),ending:rgb(0.92,0.47,0.11))!.draw(in: cover,angle:-75)
+    cover.lineWidth=2.3; rgb(0.98,0.75,0.40,0.6).setStroke();cover.stroke()
+    
+    // Rounded backing is visible on the sides and underneath, without
+    // enclosing the open book in a square. Both leaves meet without a gap.
+    let left = NSBezierPath()
+    left.move(to:NSPoint(x:512,y:676))
+    left.curve(to:NSPoint(x:258,y:746),controlPoint1:NSPoint(x:439,y:727),controlPoint2:NSPoint(x:341,y:756))
+    left.curve(to:NSPoint(x:218,y:704),controlPoint1:NSPoint(x:232,y:743),controlPoint2:NSPoint(x:218,y:727))
+    left.line(to:NSPoint(x:218,y:374))
+    left.curve(to:NSPoint(x:259,y:337),controlPoint1:NSPoint(x:218,y:345),controlPoint2:NSPoint(x:235,y:335))
+    left.curve(to:NSPoint(x:483,y:324),controlPoint1:NSPoint(x:337,y:349),controlPoint2:NSPoint(x:429,y:361))
+    left.curve(to:NSPoint(x:512,y:307),controlPoint1:NSPoint(x:498,y:314),controlPoint2:NSPoint(x:505,y:307))
+    left.close()
+    let right = NSBezierPath()
+    right.move(to:NSPoint(x:512,y:676))
+    right.curve(to:NSPoint(x:766,y:746),controlPoint1:NSPoint(x:585,y:727),controlPoint2:NSPoint(x:683,y:756))
+    right.curve(to:NSPoint(x:806,y:704),controlPoint1:NSPoint(x:792,y:743),controlPoint2:NSPoint(x:806,y:727))
+    right.line(to:NSPoint(x:806,y:374))
+    right.curve(to:NSPoint(x:765,y:337),controlPoint1:NSPoint(x:806,y:345),controlPoint2:NSPoint(x:789,y:335))
+    right.curve(to:NSPoint(x:541,y:324),controlPoint1:NSPoint(x:687,y:349),controlPoint2:NSPoint(x:595,y:361))
+    right.curve(to:NSPoint(x:512,y:307),controlPoint1:NSPoint(x:526,y:314),controlPoint2:NSPoint(x:519,y:307))
+    right.close()
+    let pageShadow=NSShadow()
+    pageShadow.shadowColor=rgb(0.57,0.26,0.035,0.18)
+    pageShadow.shadowBlurRadius=6; pageShadow.shadowOffset=NSSize(width:0,height:-4)
+    pageShadow.set()
+    rgb(1,0.97,0.90).setFill();left.fill();right.fill(); NSShadow().set()
+    NSGradient(colors:[rgb(1,0.98,0.94),rgb(1,0.97,0.90),rgb(0.95,0.86,0.76)],atLocations:[0,0.72,1],colorSpace:.sRGB)!.draw(in:left,angle:0)
+    NSGradient(colors:[rgb(0.96,0.88,0.78),rgb(1,0.99,0.95),rgb(1,1,0.98)],atLocations:[0,0.24,1],colorSpace:.sRGB)!.draw(in:right,angle:0)
 
+    // Small leather bookmark; softened corners, contained within page.
     let bookmark = NSBezierPath()
-    bookmark.move(to: NSPoint(x: 658, y: 728))
-    bookmark.line(to: NSPoint(x: 706, y: 729))
-    bookmark.line(to: NSPoint(x: 706, y: 566))
-    bookmark.line(to: NSPoint(x: 682, y: 588))
-    bookmark.line(to: NSPoint(x: 658, y: 566))
+    bookmark.move(to:NSPoint(x:699,y:742))
+    bookmark.curve(to:NSPoint(x:742,y:745),controlPoint1:NSPoint(x:714,y:744),controlPoint2:NSPoint(x:729,y:745))
+    bookmark.line(to:NSPoint(x:742,y:589))
+    bookmark.curve(to:NSPoint(x:735,y:586),controlPoint1:NSPoint(x:742,y:584),controlPoint2:NSPoint(x:738,y:583))
+    bookmark.line(to:NSPoint(x:722,y:601))
+    bookmark.curve(to:NSPoint(x:717,y:601),controlPoint1:NSPoint(x:720,y:603),controlPoint2:NSPoint(x:719,y:603))
+    bookmark.line(to:NSPoint(x:706,y:586))
+    bookmark.curve(to:NSPoint(x:699,y:589),controlPoint1:NSPoint(x:703,y:583),controlPoint2:NSPoint(x:699,y:584))
     bookmark.close()
-    rgb(0.92, 0.25, 0.055).setFill()
-    bookmark.fill()
-
+    NSGradient(starting:rgb(0.97,0.34,0.12),ending:rgb(0.89,0.19,0.055))!.draw(in:bookmark,angle:-90)
     if pixels >= 64 {
-        for offset: CGFloat in [0, 49, 98] {
-            let line = NSBezierPath()
-            line.move(to: NSPoint(x: 315, y: 614 - offset))
-            line.curve(to: NSPoint(x: 456, y: 594 - offset), controlPoint1: NSPoint(x: 362, y: 620 - offset), controlPoint2: NSPoint(x: 414, y: 610 - offset))
-            line.lineCapStyle = .round
-            line.lineWidth = 10
-            rgb(0.49, 0.29, 0.16, 0.34).setStroke()
-            line.stroke()
+        for offset: CGFloat in [0,47,94] {
+            let line=NSBezierPath()
+            line.move(to:NSPoint(x:268,y:620-offset))
+            line.curve(to:NSPoint(x:446,y:591-offset),controlPoint1:NSPoint(x:328,y:633-offset),controlPoint2:NSPoint(x:403,y:619-offset))
+            line.lineCapStyle = .round; line.lineWidth=9.5
+            rgb(0.56,0.38,0.24,0.35).setStroke(); line.stroke()
         }
     }
-    context.restoreGState()
     NSGraphicsContext.restoreGraphicsState()
     let png = bitmap.representation(using: .png, properties: [:])!
     try png.write(to: destination.appendingPathComponent(filename))

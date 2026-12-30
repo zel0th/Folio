@@ -1,7 +1,7 @@
 name: Folio 0.4.13 native preview
 on:
   push:
-    branches: [codex/duplicate-native-0.4.13]
+    branches: [codex/duplicate-native-0.4.13-approved-icon]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   macos-27-preview:
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/duplicate-native-0.4.13'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/duplicate-native-0.4.13-approved-icon'
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
@@ -29,8 +29,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Full regression tests including NSTableView warning gate
-        run: ./Scripts/test.sh
       - name: Actual attached native duplicate sheet; three pointer repeats and exact AX leaves
         run: python3 Scripts/probe-duplicate-modal.py --output build/DuplicateModalProbe
       - name: Preserve repeat diagnostic even if unsuccessful
@@ -41,6 +39,8 @@ jobs:
           path: build/DuplicateModalProbe
           if-no-files-found: warn
           retention-days: 7
+      - name: Full regression tests including NSTableView warning gate
+        run: ./Scripts/test.sh
       - name: Build and verify ARM64 application
         id: package
         run: ./Scripts/build-app.sh

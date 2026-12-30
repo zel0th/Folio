@@ -185,10 +185,13 @@ enum DuplicateModalProbeBridge {
         for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: kind, location: local, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
+                context: nil, eventNumber: kind == .leftMouseDown ? 1 : 2, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0) else {
                 throw FolioError.message("Cannot construct test mouse event")
             }
-            // Queue both events for this app-owned window so AppKit's button\n            // tracking loop can consume mouse-up without blocking the test.\n            NSApp.postEvent(event, atStart:false)
+            // Queue both events for this app-owned window so AppKit's button
+            // tracking loop can consume mouse-up without blocking the test.
+            NSApp.postEvent(event, atStart:false)
+            FileHandle.standardOutput.write(Data(("POINTER_QUEUED \(kind.rawValue) window=\(window.windowNumber) local=\(local)\n").utf8))
         }
     }
 
@@ -228,7 +231,6 @@ enum DuplicateModalProbeBridge {
         mark("EMPTY_READY")
         await capture(parent, name: "grouped-library-with-sheet")
         await capture(sheet, name: "empty-duplicate-sheet")
-        let rect = sheet.contentRect(forFrameRect: sheet.frame)
         FileHandle.standardOutput.write(Data(("SHEET_GEOMETRY \(sheet.frame) SCALE \(sheet.backingScaleFactor)\n").utf8))
         let targets: [[String: Any]] = [
             ["tag":"empty-status", "role":"AXStaticText", "label":L("Дубликаты не найдены"), "identifier":""],
