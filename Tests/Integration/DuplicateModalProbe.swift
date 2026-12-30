@@ -53,6 +53,32 @@ enum DuplicateModalProbeBridge {
         try require(window.isVisible, "The synthetic sheet must remain visible after AX")
     }
 
+    private static func capture(_ window: NSWindow, name: String) async throws {
+        guard let folder = ProcessInfo.processInfo.environment["FOLIO_DUPLICATE_PROBE_CAPTURE"] else {
+            throw FolioError.message("Missing synthetic capture directory")
+        }
+        let path = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(name + ".png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(window.windowNumber), path.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let deadline = Date().addingTimeInterval(8)
+        while process.isRunning && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        if process.isRunning {
+            process.terminate()
+            throw FolioError.message("Synthetic window capture exceeded its deadline")
+        }
+        try require(process.terminationStatus == 0, "Synthetic window capture failed")
+        guard let image = NSBitmapImageRep(contentsOf: path),
+              image.pixelsWide > 200, image.pixelsHigh > 200 else {
+            throw FolioError.message("Invalid synthetic window screenshot")
+        }
+    }
+
     private static func point(_ window: NSWindow, fractionX: CGFloat, fromBottom: CGFloat) -> NSPoint {
         let rect = window.contentRect(forFrameRect: window.frame)
         return NSPoint(x: rect.minX + rect.width * fractionX, y: rect.minY + fromBottom)
@@ -97,6 +123,8 @@ enum DuplicateModalProbeBridge {
         try require(model.isCurrent && model.result?.totalRows == 0, "Expected a successful empty duplicate report")
         try await Task.sleep(for: .milliseconds(400))
         mark("EMPTY_READY")
+        try await capture(parent, name: "grouped-library-with-sheet")
+        try await capture(sheet, name: "empty-duplicate-sheet")
         let rect = sheet.contentRect(forFrameRect: sheet.frame)
         let center = NSPoint(x: rect.midX, y: rect.midY)
         let repeatPoint = point(sheet, fractionX: 0.10, fromBottom: 34)
@@ -122,6 +150,7 @@ enum DuplicateModalProbeBridge {
         try require(store.books.count == 300 && store.selection != nil, "Library and selection must survive")
         try await Task.sleep(for: .milliseconds(300))
         // Main-thread event loop must advance after dismissal.
+        try await capture(parent, name: "library-after-close")
         mark("CLOSE_END")
     }
 }

@@ -153,9 +153,10 @@ def run(work, mode, exe, identifier, library, output):
     isolated=work/(mode+"-state"); isolated.mkdir()
     (isolated/"Home").mkdir(); (isolated/"Tmp").mkdir()
     phase=isolated/"phase"
+    captures=output/(mode+"-captures"); captures.mkdir()
     env={**os.environ,"CFFIXED_USER_HOME":str(isolated/"Home"),"TMPDIR":str(isolated/"Tmp")+"/",
          "FOLIO_LIBRARY":str(library),"FOLIO_DATA_DIRECTORY":str(isolated/"Data"),
-         "FOLIO_DUPLICATE_PROBE_PHASE":str(phase)}
+         "FOLIO_DUPLICATE_PROBE_PHASE":str(phase),"FOLIO_DUPLICATE_PROBE_CAPTURE":str(captures.resolve())}
     command=[str(exe),"-ApplePersistenceIgnoreState","YES","-NSQuitAlwaysKeepsWindows","NO",
              "-NSShouldRestoreWindows","NO","-folio.libraryViewStyle","2","-folio.libraryBookScale","1.0"]
     started=time.monotonic(); changed=started; last="START"; reason=None
@@ -208,7 +209,8 @@ def main():
                 raise RuntimeError(f"{mode}: disposable EPUB bytes changed")
     before,after=report["before"],report["after"]
     reproduced=(before["reason"] in ("accessibility_timeout","log_limit_during_ax")
-                and before["last_phase"].startswith("AX_BEGIN empty"))
+                and before["last_phase"] in ("AX_BEGIN empty-center", "AX_BEGIN repeat-button",
+                                             "AX_BEGIN close-button", "AX_BEGIN empty-after-repeat"))
     report["result"]="reproduced_and_candidate_passed" if reproduced and after["passed"] else (
         "baseline_not_reproduced" if before["passed"] and after["passed"] else "inconclusive_or_candidate_failed")
     (args.output/"comparison.json").write_text(json.dumps(report,indent=2)+"\n")
