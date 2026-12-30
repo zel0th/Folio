@@ -187,7 +187,7 @@ enum DuplicateModalProbeBridge {
         let desiredHeight = Double(ProcessInfo.processInfo.environment["FOLIO_DUPLICATE_WINDOW_HEIGHT"] ?? "") ?? 1072
         if let screen = parent.screen ?? NSScreen.main {
             let visible = screen.visibleFrame
-            let width = min(desiredWidth, visible.width), height = min(desiredHeight, visible.height)
+            let width = min(CGFloat(desiredWidth), visible.width), height = min(CGFloat(desiredHeight), visible.height)
             parent.setFrame(NSRect(x: visible.midX-width/2, y: visible.midY-height/2, width: width, height: height), display: true)
             try await Task.sleep(for: .milliseconds(350))
             FileHandle.standardOutput.write(Data(("GEOMETRY_REQUEST \(desiredWidth)x\(desiredHeight) ACTUAL \(parent.frame) SCREEN \(visible) SCALE \(parent.backingScaleFactor) LOCALE \(AppPreferences.shared.locale.identifier)\n").utf8))

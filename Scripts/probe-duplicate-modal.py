@@ -198,7 +198,7 @@ def run(work, mode, exe, identifier, library, output, client, width, height, lan
                         active=subprocess.Popen([str(client),str(request)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
                         active_pass=number; active_since=now
                     heartbeat=external/"heartbeat"
-                    if not response.exists() and now-changed>8 and heartbeat.exists() and time.time()-heartbeat.stat().st_mtime>8:
+                    if now-changed>8 and heartbeat.exists() and time.time()-heartbeat.stat().st_mtime>8:
                         reason="external_ax_heartbeat_stalled"; break
                 if active is not None:
                     if active.poll() is not None:
@@ -220,8 +220,8 @@ def run(work, mode, exe, identifier, library, output, client, width, height, lan
                 # Capture only our synthetic fixture process on hang.
                 if reason in ("in_process_ax_timeout","external_ax_heartbeat_stalled","log_limit_during_ax"):
                     try:
-                        subprocess.run(["/usr/bin/sample",str(process.pid),"1","10","-file",str(output/(mode+".sample"))],
-                            timeout=6,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+                        subprocess.run(["/usr/bin/sample",str(process.pid),"2","10","-file",str(output/(mode+".sample"))],
+                            timeout=8,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
                     except (OSError,subprocess.TimeoutExpired): pass
                 end_own(process)
             if active is not None: end_own(active)
@@ -261,6 +261,9 @@ def main():
         client=work/"external-ax-client"
         subprocess.run(["swiftc","-parse-as-library","-O",str(ROOT/"Tests/Integration/DuplicateModalAXClient.swift"),"-o",str(client)],
                        check=True,timeout=120)
+        preflight=subprocess.run([str(client),"--trust-only"],capture_output=True,text=True,check=True,timeout=10)
+        report["external_permission_preflight"]=json.loads(preflight.stdout)
+        print("EXTERNAL_AX_PREFLIGHT",preflight.stdout.strip(),flush=True)
         # Only exact v0.4.12 production source. Fresh separate process and
         # bundle ID for each size/language; no display-resolution changes.
         for mode,width,height,language in [("large-ru",1710,1072,"ru"),("compact-en",1024,712,"en")]:

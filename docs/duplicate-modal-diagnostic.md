@@ -54,6 +54,7 @@ scale and effective locale, do not change display settings.
 The test validates AXStaticText and AXButton role, label/identifier of actual
 empty status and Repeat/Close, checks only hit and up to three parents, and
 performs spaced passes before/after a real local repeat click. External
+A separately recorded AX trust preflight runs before launching any fixture.
 AXUIElement client verifies synthetic bundle/PID, AX trust without prompt,
 and returned element PID/role/identity. Permission unavailable or unverified
 targets remain explicit blockers; no TCC modification, no user app access.
