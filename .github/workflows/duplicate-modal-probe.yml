@@ -1,7 +1,7 @@
-name: Folio baseline duplicate sheet external AX diagnostic
+name: Folio disposable display geometry preflight
 on:
   push:
-    branches: [codex/duplicate-modal-external-probe]
+    branches: [codex/folio-display-preflight]
 permissions:
   contents: read
 concurrency:
@@ -9,9 +9,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnostic:
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/duplicate-modal-external-probe'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/folio-display-preflight'
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 5
     steps:
       - name: Verify isolated hosted Apple Silicon macOS 27 runner
         env:
@@ -28,13 +28,44 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Probe exact baseline, actual attached sheet and authorized external AX
-        run: python3 Scripts/probe-duplicate-modal.py --output build/DuplicateModalProbe
+      - name: Read available logical and backing-pixel display modes without changing settings
+        run: |
+          set -euo pipefail
+          mkdir -p build/DisplayPreflight
+          cat >"$RUNNER_TEMP/folio-display-preflight.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+          let display = CGMainDisplayID()
+          let modeList = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
+          let modes = modeList.map { mode -> [String: Any] in
+              let sx = Double(mode.pixelWidth) / Double(max(1, mode.width))
+              let sy = Double(mode.pixelHeight) / Double(max(1, mode.height))
+              return ["logicalWidth": mode.width, "logicalHeight": mode.height,
+                      "pixelWidth": mode.pixelWidth, "pixelHeight": mode.pixelHeight,
+                      "scaleX": sx, "scaleY": sy,
+                      "meetsMinimum": mode.width >= 1710 && mode.height >= 1150 && sx >= 1.99 && sy >= 1.99]
+          }
+          let screen = NSScreen.main
+          let visible = screen?.visibleFrame.size ?? .zero
+          let report: [String: Any] = [
+              "scope": "disposable_host_read_only",
+              "requestedWindowPoints": [1710, 1072],
+              "actualVisiblePoints": [Double(visible.width), Double(visible.height)],
+              "actualBackingScale": Double(screen?.backingScaleFactor ?? 0),
+              "availableModes": modes,
+              "potentialMatchingMode": modes.contains { $0["meetsMinimum"] as? Bool == true },
+              "currentScreenMatches": visible.width >= 1710 && visible.height >= 1072 && (screen?.backingScaleFactor ?? 0) >= 1.99
+          ]
+          let json = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+          print(String(decoding: json, as: UTF8.self))
+          SWIFT
+          swift "$RUNNER_TEMP/folio-display-preflight.swift" | tee build/DisplayPreflight/report.json
       - name: Preserve diagnostic results even when inconclusive
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Folio-duplicate-modal-external-probe-${{ github.sha }}
-          path: build/DuplicateModalProbe
+          name: Folio-display-preflight-${{ github.sha }}
+          path: build/DisplayPreflight
           if-no-files-found: warn
           retention-days: 7
