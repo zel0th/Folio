@@ -149,39 +149,82 @@ def build_modules(work):
         "-o",str(modules/"libFolioMetadata.dylib"),"-emit-module-path",str(modules/"FolioMetadata.swiftmodule")],check=True,timeout=300)
 
 
-def run(work, mode, exe, identifier, library, output):
+def run(work, mode, exe, identifier, library, output, client, width, height, language):
     isolated=work/(mode+"-state"); isolated.mkdir()
     (isolated/"Home").mkdir(); (isolated/"Tmp").mkdir()
     phase=isolated/"phase"
     captures=output/(mode+"-captures"); captures.mkdir()
+    external=isolated/"external"; external.mkdir()
     env={**os.environ,"CFFIXED_USER_HOME":str(isolated/"Home"),"TMPDIR":str(isolated/"Tmp")+"/",
          "FOLIO_LIBRARY":str(library),"FOLIO_DATA_DIRECTORY":str(isolated/"Data"),
-         "FOLIO_DUPLICATE_PROBE_PHASE":str(phase),"FOLIO_DUPLICATE_PROBE_CAPTURE":str(captures.resolve())}
+         "FOLIO_DUPLICATE_PROBE_PHASE":str(phase),"FOLIO_DUPLICATE_PROBE_CAPTURE":str(captures.resolve()),
+         "FOLIO_DUPLICATE_EXTERNAL_AX":str(external),"FOLIO_DUPLICATE_WINDOW_WIDTH":str(width),
+         "FOLIO_DUPLICATE_WINDOW_HEIGHT":str(height)}
     command=[str(exe),"-ApplePersistenceIgnoreState","YES","-NSQuitAlwaysKeepsWindows","NO",
-             "-NSShouldRestoreWindows","NO","-folio.libraryViewStyle","2","-folio.libraryBookScale","1.0"]
+             "-NSShouldRestoreWindows","NO","-folio.libraryViewStyle","2","-folio.libraryBookScale","1.0",
+             "-folio.language",language]
     started=time.monotonic(); changed=started; last="START"; reason=None
+    external_results=[]; active=None; active_pass=None; active_since=None
     logfile=output/(mode+".log")
+    def end_own(process):
+        if process.poll() is None:
+            process.terminate()
+            try: process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill(); process.wait()
+    def complete_client(value, number):
+        external_results.append({"pass":number,**value})
+        response=external/f"response-{number}.json"
+        temp=response.with_suffix(".tmp")
+        temp.write_text(json.dumps(value)); temp.replace(response)
     with logfile.open("wb") as log:
         with subprocess.Popen(command,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True) as process:
             while process.poll() is None:
                 current=phase.read_text(errors="replace") if phase.exists() else "START"
                 if current!=last:
                     last=current; changed=time.monotonic()
-                    print(mode, last, flush=True)
+                    print(mode,last,flush=True)
                 now=time.monotonic()
+                if last.startswith("EXTERNAL_WAIT "):
+                    number=int(last.split()[1])
+                    request=external/f"request-{number}.json"
+                    response=external/f"response-{number}.json"
+                    if request.exists() and not response.exists() and active is None:
+                        value=json.loads(request.read_text())
+                        if value.get("pid")!=process.pid or value.get("bundle")!=identifier:
+                            raise RuntimeError("Reject external AX request for another process")
+                        # External client itself checks AXIsProcessTrusted(); no
+                        # permissions are changed or requested.
+                        active=subprocess.Popen([str(client),str(request)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
+                        active_pass=number; active_since=now
+                    heartbeat=external/"heartbeat"
+                    if not response.exists() and now-changed>8 and heartbeat.exists() and time.time()-heartbeat.stat().st_mtime>8:
+                        reason="external_ax_heartbeat_stalled"; break
+                if active is not None:
+                    if active.poll() is not None:
+                        raw,err=active.communicate()
+                        try: value=json.loads(raw)
+                        except (json.JSONDecodeError,TypeError): value={"status":"client_error","exit":active.returncode}
+                        complete_client(value,active_pass); active=None
+                    elif now-active_since>16:
+                        end_own(active)
+                        complete_client({"status":"client_timeout"},active_pass); active=None
                 if last.startswith("AX_BEGIN ") and now-changed>8:
-                    reason="accessibility_timeout"; break
-                if now-started>145:
+                    reason="in_process_ax_timeout"; break
+                if now-started>160:
                     reason="overall_timeout"; break
                 if logfile.stat().st_size>8*1024*1024:
-                    reason="log_limit_during_ax" if last.startswith("AX_BEGIN ") else "log_limit"; break
+                    reason="log_limit_during_ax" if last.startswith(("AX_BEGIN ","EXTERNAL_WAIT ")) else "log_limit"; break
                 time.sleep(.1)
             if reason and process.poll() is None:
-                # Only our own isolated fixture process, never the installed app.
-                process.terminate()
-                try: process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill(); process.wait()
+                # Capture only our synthetic fixture process on hang.
+                if reason in ("in_process_ax_timeout","external_ax_heartbeat_stalled","log_limit_during_ax"):
+                    try:
+                        subprocess.run(["/usr/bin/sample",str(process.pid),"1","10","-file",str(output/(mode+".sample"))],
+                            timeout=6,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+                    except (OSError,subprocess.TimeoutExpired): pass
+                end_own(process)
+            if active is not None: end_own(active)
             status=process.returncode
     if phase.exists(): last=phase.read_text(errors="replace")
     subprocess.run(["defaults","delete",identifier],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False,timeout=5)
@@ -189,7 +232,15 @@ def run(work, mode, exe, identifier, library, output):
     captured=sorted(path.name for path in captures.glob("*.png"))
     expected=["grouped-library-with-sheet.png","empty-duplicate-sheet.png"]
     if passed: expected.append("library-after-close.png")
-    return {"passed":passed,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started,
+    log_text=logfile.read_text(errors="replace")
+    sample_path=output/(mode+".sample")
+    sample=sample_path.read_text(errors="replace") if sample_path.exists() else ""
+    relevant=[line for line in log_text.splitlines() if line.startswith(("GEOMETRY_REQUEST","SHEET_GEOMETRY","AX_TARGET","EXTERNAL_RESULT"))]
+    matching_stack="accessibilityHitTest" in sample and "AttributeGraph" in sample and "print_cycle" in sample
+    return {"local_passed":passed,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started,
+            "external_results":external_results,"external_verified":len(external_results)==2 and all(x.get("status")=="trusted_hits_verified" for x in external_results),
+            "requested_geometry":[width,height],"requested_language":language,"geometry_and_verified_targets":relevant,
+            "matching_AX_AttributeGraph_sample":matching_stack,
             "captured_screenshots":captured,"missing_expected_screenshots":[name for name in expected if name not in captured]}
 
 
@@ -200,29 +251,36 @@ def main():
     if sys.platform!="darwin": parser.error("Native hosted macOS only")
     if args.output.exists(): parser.error("Output directory must be new")
     args.output.mkdir(parents=True)
-    report={"baseline":BASE,"candidate":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()}
-    with tempfile.TemporaryDirectory(prefix="folio-duplicate-modal-probe-") as tmp:
+    report={"baseline":BASE,"diagnostic_source":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),"runs":[]}
+    if (ROOT/VIEW).read_text()!=base_file(VIEW):
+        raise RuntimeError("Production duplicate view must be exact baseline, not speculative patch")
+    with tempfile.TemporaryDirectory(prefix="folio-duplicate-modal-external-probe-") as tmp:
         work=Path(tmp); source=work/"fixture"
         fixtures(source); before_hashes=hashes(source)
         inject_hooks(work); build_modules(work)
-        for mode in ("before","after"):
+        client=work/"external-ax-client"
+        subprocess.run(["swiftc","-parse-as-library","-O",str(ROOT/"Tests/Integration/DuplicateModalAXClient.swift"),"-o",str(client)],
+                       check=True,timeout=120)
+        # Only exact v0.4.12 production source. Fresh separate process and
+        # bundle ID for each size/language; no display-resolution changes.
+        for mode,width,height,language in [("large-ru",1710,1072,"ru"),("compact-en",1024,712,"en")]:
             target=work/(mode+"-library"); shutil.copytree(source,target)
-            exe, identifier=compile_probe(work,mode)
-            report[mode]=run(work,mode,exe,identifier,target,args.output)
+            exe,identifier=compile_probe(work,mode)
+            outcome=run(work,mode,exe,identifier,target,args.output,client,width,height,language)
             if hashes(target)!=before_hashes:
                 raise RuntimeError(f"{mode}: disposable EPUB bytes changed")
-    before,after=report["before"],report["after"]
-    reproduced=(before["reason"] in ("accessibility_timeout","log_limit_during_ax")
-                and before["last_phase"] in ("AX_BEGIN empty-center", "AX_BEGIN repeat-button",
-                                             "AX_BEGIN close-button", "AX_BEGIN empty-after-repeat"))
-    report["result"]="reproduced_and_candidate_passed" if reproduced and after["passed"] else (
-        "baseline_not_reproduced" if before["passed"] and after["passed"] else "inconclusive_or_candidate_failed")
+            report["runs"].append(outcome)
+    reproduced=any(x["matching_AX_AttributeGraph_sample"] and x["reason"] in (
+        "in_process_ax_timeout","external_ax_heartbeat_stalled","log_limit_during_ax") for x in report["runs"])
+    if reproduced: report["result"]="baseline_ax_cycle_reproduced"
+    elif not all(x["local_passed"] for x in report["runs"]): report["result"]="inconclusive_local_or_target_failed"
+    elif not all(x["external_verified"] for x in report["runs"]): report["result"]="external_ax_blocked_or_unverified"
+    else: report["result"]="baseline_not_reproduced"
     (args.output/"comparison.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
-    # A pass with no baseline reproduction does NOT establish that the change
-    # repairs the real hang. Treat every non-confirmed outcome as a blocked gate.
-    if report["result"]!="reproduced_and_candidate_passed":
-        sys.exit(2)
+    # Diagnostic, not release gate: lack of reproduction, exact role identity
+    # failure, or missing external permission must remain explicit.
+    if report["result"]!="baseline_ax_cycle_reproduced": sys.exit(2)
 
 
 if __name__=="__main__":

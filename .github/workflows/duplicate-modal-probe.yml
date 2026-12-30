@@ -1,7 +1,7 @@
-name: Folio empty duplicate sheet native diagnostic A/B
+name: Folio baseline duplicate sheet external AX diagnostic
 on:
   push:
-    branches: [codex/duplicate-modal-probe]
+    branches: [codex/duplicate-modal-external-probe]
 permissions:
   contents: read
 concurrency:
@@ -9,9 +9,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnostic:
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/duplicate-modal-probe'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/duplicate-modal-external-probe'
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - name: Verify isolated hosted Apple Silicon macOS 27 runner
         env:
@@ -28,13 +28,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Reproduce baseline and candidate with actual attached sheet
+      - name: Probe exact baseline, actual attached sheet and authorized external AX
         run: python3 Scripts/probe-duplicate-modal.py --output build/DuplicateModalProbe
       - name: Preserve diagnostic results even when inconclusive
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Folio-duplicate-modal-probe-${{ github.sha }}
+          name: Folio-duplicate-modal-external-probe-${{ github.sha }}
           path: build/DuplicateModalProbe
           if-no-files-found: warn
           retention-days: 7

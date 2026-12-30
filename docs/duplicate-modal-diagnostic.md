@@ -38,3 +38,26 @@ do not claim repair. If candidate fails, keep full diagnostic output and isolate
 real native-sheet vs shared SwiftUI presentation graph as next hypothesis. 
 No release or substantive changes to 0.4.12/thumbnail branch. Native run not yet
 performed. If confirmed, run existing full native regression and package separately.
+
+
+## Second diagnostic: exact baseline, real external hits
+
+The first A/B artifact verified completion of both variants; baseline not reproduced.
+Observed synthetic screenshot was 1024×712, English and the code discarded every
+in-process AX result. The user incident had logical WindowServer 1710×1072,
+790×580 attached modal, Russian, backing scale 2x (3420×2144 parent screenshot).
+This is a concrete test fidelity gap, not proof that size/language or DPI caused
+the cycle. Production view is reverted to exact 0.4.12. No speculative fix.
+Two fresh isolated synthetic runs request large-RU and compact-EN window sizes,
+bounded by the naturally available hosted screen; record actual size, backing
+scale and effective locale, do not change display settings. 
+The test validates AXStaticText and AXButton role, label/identifier of actual
+empty status and Repeat/Close, checks only hit and up to three parents, and
+performs spaced passes before/after a real local repeat click. External
+AXUIElement client verifies synthetic bundle/PID, AX trust without prompt,
+and returned element PID/role/identity. Permission unavailable or unverified
+targets remain explicit blockers; no TCC modification, no user app access.
+Fixture main-actor heartbeat must stall for external AX hangs; only fixture
+process sampled, require matching accessibilityHitTest/AttributeGraph/print_cycle
+stack to call baseline reproduced. Screenshots optional supplemental evidence.
+Even a reproduced baseline is a diagnostic finding, not a release candidate.

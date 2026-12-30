@@ -44,13 +44,72 @@ enum DuplicateModalProbeBridge {
         try require(condition(), "Timed out: \(name)")
     }
 
-    private static func ax(_ window: NSWindow, point: NSPoint, tag: String) throws {
+    private static func attribute(_ object: NSObject, _ name: String) -> String {
+        let selector = NSSelectorFromString(name)
+        guard object.responds(to: selector),
+              let result = object.perform(selector)?.takeUnretainedValue() else { return "" }
+        return (result as? String) ?? ""
+    }
+
+    private static func ax(_ window: NSWindow, point: NSPoint, tag: String,
+                           role: String, label: String, identifier: String = "") throws -> [String: Any] {
         mark("AX_BEGIN \(tag)")
-        // Match the actual user's stack entry: NSApplication hit-test, not a
-        // detached, test-only hosting view. Driver watchdog bounds graph loops.
-        _ = NSApp.accessibilityHitTest(point)
+        let hit = NSApp.accessibilityHitTest(point) as? NSObject
         mark("AX_END \(tag)")
         try require(window.isVisible, "The synthetic sheet must remain visible after AX")
+        var node = hit
+        var matched = false
+        var details: [[String: String]] = []
+        // Only inspect the hit element and at most three ancestors, NOT the
+        // entire accessibility tree of 300 books.
+        for _ in 0..<4 {
+            guard let object = node else { break }
+            let info = ["role":attribute(object,"accessibilityRole"),
+                        "identifier":attribute(object,"accessibilityIdentifier"),
+                        "label":attribute(object,"accessibilityLabel"),
+                        "title":attribute(object,"accessibilityTitle"),
+                        "value":attribute(object,"accessibilityValue")]
+            details.append(info)
+            let textMatches = [info["label"], info["title"], info["value"]].compactMap { $0 }.contains(label)
+            let idMatches = !identifier.isEmpty && info["identifier"] == identifier
+            if info["role"] == role && (textMatches || idMatches) { matched = true; break }
+            let selector = NSSelectorFromString("accessibilityParent")
+            node = object.responds(to: selector) ? object.perform(selector)?.takeUnretainedValue() as? NSObject : nil
+        }
+        let diagnostic = try JSONSerialization.data(withJSONObject: details, options: [.sortedKeys])
+        FileHandle.standardOutput.write(Data(("AX_TARGET \(tag) verified=\(matched) " + String(decoding: diagnostic, as: UTF8.self) + "\n").utf8))
+        try require(matched, "AX_TARGET_INVALID \(tag); cannot establish exact accessibility hit")
+        // AXUIElementCopyElementAtPosition uses Quartz's top-left screen
+        // coordinates, AppKit uses bottom-left. Use the primary screen origin;
+        // do not change the display resolution or backing scale.
+        guard let primary = NSScreen.screens.first else { throw FolioError.message("Missing primary display") }
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        return ["tag":tag, "x":bounds.minX + point.x - primary.frame.minX,
+                "y":bounds.minY + primary.frame.maxY - point.y,
+                "role":role, "label":label, "identifier":identifier]
+    }
+
+    private static func external(_ targets: [[String: Any]], pass: Int) async throws {
+        guard let directory = ProcessInfo.processInfo.environment["FOLIO_DUPLICATE_EXTERNAL_AX"],
+              let bundle = Bundle.main.bundleIdentifier else { throw FolioError.message("Missing isolated external AX root") }
+        let root = URL(fileURLWithPath: directory, isDirectory: true)
+        let request = root.appendingPathComponent("request-\(pass).json")
+        let response = root.appendingPathComponent("response-\(pass).json")
+        let heartbeat = root.appendingPathComponent("heartbeat")
+        let value: [String: Any] = ["pid":Int(getpid()), "bundle":bundle, "targets":targets]
+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: request, options: .atomic)
+        mark("EXTERNAL_WAIT \(pass)")
+        let deadline = Date().addingTimeInterval(25)
+        while !FileManager.default.fileExists(atPath: response.path) && Date() < deadline {
+            try Data(String(Date().timeIntervalSince1970).utf8).write(to: heartbeat, options: .atomic)
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try require(FileManager.default.fileExists(atPath: response.path), "External AX runner response missing")
+        let bytes = try Data(contentsOf: response)
+        FileHandle.standardOutput.write(Data(("EXTERNAL_RESULT " + String(decoding:bytes,as:UTF8.self) + "\n").utf8))
+        // Permission unavailable, invalid target, client error or client-only
+        // timeout are diagnostics, never a successful external AX assertion.
+        // Continue to local Repeat/Close so we can separate those behaviors.
     }
 
     private static func capture(_ window: NSWindow, name: String) async {
@@ -124,6 +183,15 @@ enum DuplicateModalProbeBridge {
             throw FolioError.message("Missing normal SwiftUI library window")
         }
         parent.makeKeyAndOrderFront(nil)
+        let desiredWidth = Double(ProcessInfo.processInfo.environment["FOLIO_DUPLICATE_WINDOW_WIDTH"] ?? "") ?? 1710
+        let desiredHeight = Double(ProcessInfo.processInfo.environment["FOLIO_DUPLICATE_WINDOW_HEIGHT"] ?? "") ?? 1072
+        if let screen = parent.screen ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            let width = min(desiredWidth, visible.width), height = min(desiredHeight, visible.height)
+            parent.setFrame(NSRect(x: visible.midX-width/2, y: visible.midY-height/2, width: width, height: height), display: true)
+            try await Task.sleep(for: .milliseconds(350))
+            FileHandle.standardOutput.write(Data(("GEOMETRY_REQUEST \(desiredWidth)x\(desiredHeight) ACTUAL \(parent.frame) SCREEN \(visible) SCALE \(parent.backingScaleFactor) LOCALE \(AppPreferences.shared.locale.identifier)\n").utf8))
+        }
         try require(store.selection != nil, "Fixture inspector needs a selected book")
         mark("CATALOG_READY_300")
         NotificationCenter.default.post(name: present, object: nil)
@@ -137,12 +205,19 @@ enum DuplicateModalProbeBridge {
         await capture(parent, name: "grouped-library-with-sheet")
         await capture(sheet, name: "empty-duplicate-sheet")
         let rect = sheet.contentRect(forFrameRect: sheet.frame)
-        let center = NSPoint(x: rect.midX, y: rect.midY)
+        // Use the status TEXT below the center icon (previous probe sampled
+        // the geometric center and discarded the AX element).
+        let center = NSPoint(x: rect.midX, y: rect.midY - 50)
         let repeatPoint = point(sheet, fractionX: 0.10, fromBottom: 34)
         let closePoint = point(sheet, fractionX: 0.94, fromBottom: 34)
-        try ax(sheet, point: center, tag: "empty-center")
-        try ax(sheet, point: repeatPoint, tag: "repeat-button")
-        try ax(sheet, point: closePoint, tag: "close-button")
+        FileHandle.standardOutput.write(Data(("SHEET_GEOMETRY \(sheet.frame) SCALE \(sheet.backingScaleFactor)\n").utf8))
+        var targets: [[String: Any]] = []
+        targets.append(try ax(sheet, point: center, tag: "empty-status", role: "AXStaticText", label: L("Дубликаты не найдены")))
+        targets.append(try ax(sheet, point: repeatPoint, tag: "repeat-button", role: "AXButton", label: L("Повторить поиск"), identifier: "duplicate-scan-retry"))
+        targets.append(try ax(sheet, point: closePoint, tag: "close-button", role: "AXButton", label: L("Закрыть"), identifier: "duplicate-scan-close"))
+        try await external(targets, pass: 1)
+        try await Task.sleep(for: .milliseconds(250))
+        _ = try ax(sheet, point: center, tag: "empty-status-second-pass", role: "AXStaticText", label: L("Дубликаты не найдены"))
         var sawRepeat = false
         let subscription = model.$isScanning.sink { if $0 { sawRepeat = true } }
         mark("REPEAT_BEGIN")
@@ -154,7 +229,12 @@ enum DuplicateModalProbeBridge {
         subscription.cancel()
         try require(model.result?.totalRows == 0, "Repeat must return the same empty result")
         try await Task.sleep(for: .milliseconds(300))
-        try ax(sheet, point: center, tag: "empty-after-repeat")
+        let afterRepeat = [
+            try ax(sheet, point: center, tag: "empty-after-repeat", role: "AXStaticText", label: L("Дубликаты не найдены")),
+            try ax(sheet, point: repeatPoint, tag: "repeat-after-repeat", role: "AXButton", label: L("Повторить поиск"), identifier: "duplicate-scan-retry"),
+            try ax(sheet, point: closePoint, tag: "close-after-repeat", role: "AXButton", label: L("Закрыть"), identifier: "duplicate-scan-close")
+        ]
+        try await external(afterRepeat, pass: 2)
         mark("CLOSE_BEGIN")
         try click(sheet, screen: closePoint)
         try await wait("Close dismisses the real attached sheet") { parent.attachedSheet == nil }

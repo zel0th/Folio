@@ -217,19 +217,8 @@ struct DuplicateReviewResults: View {
 
     var body: some View {
         if result.totalRows == 0 {
-            // A completed empty report needs only one static accessible status.
-            // Avoid ContentUnavailableView's additional preference/layout tree
-            // inside the already-presented maintenance sheet.
-            VStack(spacing: 10) {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(L("Дубликаты не найдены"))
-                    .font(.title3.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityIdentifier("duplicate-review-empty")
+            ContentUnavailableView(L("Дубликаты не найдены"), systemImage: "checkmark.circle")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let page = result.page(pageIndex)
             VStack(alignment: .leading, spacing: 8) {
