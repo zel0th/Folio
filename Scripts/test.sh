@@ -139,7 +139,7 @@ done
 swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I "$TEST_ROOT" -I Sources/CZlib -L "$TEST_ROOT" -lFolioCore -lFolioMetadata \
     -Xlinker -rpath -Xlinker "$TEST_ROOT" \
-    "${LAYOUT_SOURCES[@]}" Tests/Integration/LayoutRegression.swift \
+    -D FOLIO_NATIVE_DUPLICATE_QA "${LAYOUT_SOURCES[@]}" Tests/Integration/LayoutRegression.swift \
     -o "$TEST_ROOT/layout-tests"
 
 swiftc -parse-as-library -D FOLIO_RESUME_TESTS -module-cache-path "$CLANG_MODULE_CACHE_PATH" \

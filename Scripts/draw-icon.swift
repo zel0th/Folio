@@ -32,25 +32,12 @@ func drawIcon(pixels: Int, filename: String) throws {
     tile.lineWidth = 3
     tile.stroke()
 
-    // A quiet inset sheet is the translucent navigation layer behind the book.
-    let glass = NSBezierPath(roundedRect: NSRect(x: 249, y: 260, width: 540, height: 525), xRadius: 69, yRadius: 69)
-    let rotation = AffineTransform(rotationByDegrees: -7)
-    glass.transform(using: rotation)
-    NSColor.white.withAlphaComponent(0.10).setFill()
-    glass.fill()
-    NSColor.white.withAlphaComponent(0.16).setStroke()
-    glass.lineWidth = 3
-    glass.stroke()
-
-    let bookShadow = NSShadow()
-    bookShadow.shadowColor = .black.withAlphaComponent(0.30)
-    bookShadow.shadowBlurRadius = 28
-    bookShadow.shadowOffset = NSSize(width: 0, height: -14)
-    bookShadow.set()
-    let cover = NSBezierPath(roundedRect: NSRect(x: 235, y: 228, width: 554, height: 539), xRadius: 44, yRadius: 44)
-    rgb(0.84, 0.30, 0.035).setFill()
-    cover.fill()
-    NSShadow().set()
+    // The open pages themselves are the symbol: no square cover or inset tile.
+    // Slightly enlarge the book, preserving its bookmark and three text lines.
+    context.saveGState()
+    context.translateBy(x: 512, y: 512)
+    context.scaleBy(x: 1.17, y: 1.17)
+    context.translateBy(x: -512, y: -512)
 
     let left = NSBezierPath()
     left.move(to: NSPoint(x: 270, y: 720))
@@ -58,14 +45,40 @@ func drawIcon(pixels: Int, filename: String) throws {
     left.line(to: NSPoint(x: 504, y: 281))
     left.curve(to: NSPoint(x: 270, y: 318), controlPoint1: NSPoint(x: 432, y: 328), controlPoint2: NSPoint(x: 354, y: 340))
     left.close()
-    NSGradient(starting: rgb(0.99, 0.93, 0.83), ending: rgb(1.0, 0.99, 0.96))!.draw(in: left, angle: 0)
-
     let right = NSBezierPath()
     right.move(to: NSPoint(x: 520, y: 681))
     right.curve(to: NSPoint(x: 754, y: 720), controlPoint1: NSPoint(x: 582, y: 729), controlPoint2: NSPoint(x: 676, y: 739))
     right.line(to: NSPoint(x: 754, y: 318))
     right.curve(to: NSPoint(x: 520, y: 281), controlPoint1: NSPoint(x: 668, y: 340), controlPoint2: NSPoint(x: 592, y: 328))
     right.close()
+    // A slim, open leather/paper binding follows both leaves, rather than a
+    // rectangle behind them; the top, outer edges and bottom lip stay visible.
+    let cover = NSBezierPath()
+    cover.move(to:NSPoint(x:512,y:671))
+    cover.curve(to:NSPoint(x:254,y:724),controlPoint1:NSPoint(x:441,y:732),controlPoint2:NSPoint(x:340,y:745))
+    cover.curve(to:NSPoint(x:250,y:710),controlPoint1:NSPoint(x:250,y:723),controlPoint2:NSPoint(x:250,y:715))
+    cover.line(to:NSPoint(x:250,y:310))
+    cover.curve(to:NSPoint(x:260,y:296),controlPoint1:NSPoint(x:250,y:300),controlPoint2:NSPoint(x:254,y:297))
+    cover.curve(to:NSPoint(x:512,y:267),controlPoint1:NSPoint(x:362,y:323),controlPoint2:NSPoint(x:448,y:312))
+    cover.curve(to:NSPoint(x:764,y:296),controlPoint1:NSPoint(x:576,y:312),controlPoint2:NSPoint(x:662,y:323))
+    cover.curve(to:NSPoint(x:774,y:310),controlPoint1:NSPoint(x:770,y:297),controlPoint2:NSPoint(x:774,y:300))
+    cover.line(to:NSPoint(x:774,y:710))
+    cover.curve(to:NSPoint(x:770,y:724),controlPoint1:NSPoint(x:774,y:715),controlPoint2:NSPoint(x:774,y:723))
+    cover.curve(to:NSPoint(x:512,y:671),controlPoint1:NSPoint(x:684,y:745),controlPoint2:NSPoint(x:583,y:732))
+    cover.close()
+    let bookShadow = NSShadow()
+    bookShadow.shadowColor = rgb(0.35, 0.12, 0.015, 0.29)
+    bookShadow.shadowBlurRadius = 20
+    bookShadow.shadowOffset = NSSize(width: 0, height: -12)
+    bookShadow.set()
+    rgb(0.82, 0.29, 0.015).setFill()
+    cover.fill()
+    NSShadow().set()
+    NSGradient(starting: rgb(1.0, 0.72, 0.34), ending: rgb(0.80, 0.26, 0.015))!.draw(in: cover, angle: -90)
+    cover.lineWidth=2
+    rgb(0.68, 0.21, 0.012, 0.34).setStroke()
+    cover.stroke()
+    NSGradient(starting: rgb(0.99, 0.93, 0.83), ending: rgb(1.0, 0.99, 0.96))!.draw(in: left, angle: 0)
     NSGradient(starting: rgb(1.0, 0.95, 0.87), ending: rgb(1.0, 1.0, 0.98))!.draw(in: right, angle: 0)
 
     let bookmark = NSBezierPath()
@@ -89,6 +102,7 @@ func drawIcon(pixels: Int, filename: String) throws {
             line.stroke()
         }
     }
+    context.restoreGState()
     NSGraphicsContext.restoreGraphicsState()
     let png = bitmap.representation(using: .png, properties: [:])!
     try png.write(to: destination.appendingPathComponent(filename))

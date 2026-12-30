@@ -322,22 +322,21 @@ private final class LayoutRegressionDriver: ObservableObject {
         duplicateWindow.tabbingMode = .disallowed
         duplicateWindow.isReleasedWhenClosed = false
         duplicateWindow.title = "Folio duplicate review regression"
-        let duplicateHost = NSHostingView(rootView: DuplicateReviewResults(result: duplicateIndex,
-            pageIndex: 0, showPage: { _ in }, reveal: { _ in }))
-        duplicateWindow.contentView = duplicateHost
+        let duplicateNative = DuplicateReviewController(books: [],reveal:{_ in},onClose:{},
+            model:DuplicateReviewModel(),catalogGeneration:0,catalogStillCurrent:{_ in true})
+        duplicateNative.loadFixturePage(duplicateIndex,page:0)
+        duplicateWindow.contentViewController = duplicateNative
         duplicateWindow.makeKeyAndOrderFront(nil)
         for page in [0, duplicateIndex.pageCount - 1] {
-            duplicateHost.rootView = DuplicateReviewResults(result: duplicateIndex, pageIndex: page,
-                showPage: { _ in }, reveal: { _ in })
+            duplicateNative.loadFixturePage(duplicateIndex,page:page)
             try await settle(120)
-            duplicateHost.layoutSubtreeIfNeeded()
+            duplicateNative.view.layoutSubtreeIfNeeded()
             duplicateWindow.displayIfNeeded()
-            try require(!containsNativeTable(duplicateHost), "Duplicate review must not build a nested native table")
-            // The reported hang took place in NSHostingView.accessibilityHitTest.
-            // Call that entry point at the window centre; the existing watchdog
-            // must fail the process if accessibility graph construction stalls.
-            let point = duplicateWindow.convertToScreen(NSRect(x: 395, y: 290, width: 1, height: 1)).origin
-            _ = duplicateHost.accessibilityHitTest(point)
+            let expected=duplicateIndex.page(page).rows.count
+            try require(duplicateNative.fixtureNativeRowCount == expected && expected <= 96,
+                        "Native duplicate table must remain bounded to the current page")
+            let point = duplicateWindow.convertToScreen(NSRect(x:395,y:290,width:1,height:1)).origin
+            _ = NSApp.accessibilityHitTest(point)
         }
         try await captureContent(of: duplicateWindow, name: "library-duplicate-review-last-page")
         duplicateWindow.close()

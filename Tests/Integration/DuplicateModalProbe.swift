@@ -178,6 +178,7 @@ enum DuplicateModalProbeBridge {
     }
 
     private static func click(_ window: NSWindow, screen: NSPoint) throws {
+        try require(window.isVisible && NSApp.windows.contains(where:{$0===window}), "Refuse to click a non-fixture window")
         let local = window.convertFromScreen(NSRect(x: screen.x, y: screen.y, width: 1, height: 1)).origin
         // Deliver local NSEvents ONLY to our own fixture window; no CGEvent,
         // accessibility permission, global click, or interaction with a user app.
@@ -187,7 +188,7 @@ enum DuplicateModalProbeBridge {
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
                 throw FolioError.message("Cannot construct test mouse event")
             }
-            window.sendEvent(event)
+            // Queue both events for this app-owned window so AppKit's button\n            // tracking loop can consume mouse-up without blocking the test.\n            NSApp.postEvent(event, atStart:false)
         }
     }
 
@@ -236,31 +237,37 @@ enum DuplicateModalProbeBridge {
         ]
         // The public AX client discovers sheet descendants and hits their actual
         // AX frames FIRST. In-process role mismatch cannot suppress it.
-        let firstResult=try await external(targets,pass:1)
-        let first=try inspect(sheet,result:firstResult,targets:targets)
-        guard let repeatPoint=first["repeat-button"] else {
-            throw FolioError.message("AX_DISCOVERY_MISSING repeat-button; no assumed click")
+        var activeTargets=targets
+        var result=try await external(activeTargets,pass:1)
+        var points=try inspect(sheet,result:result,targets:activeTargets)
+        // The real report occurs on Repeat, not on initial scan. Exercise
+        // three genuine local pointer-event cycles and verify exact AX leaves
+        // before and after each, with no global events or owner data.
+        for pass in 1...3 {
+            let retryTag=pass==1 ? "repeat-button" : "repeat-after-\(pass-1)"
+            guard let repeatPoint=points[retryTag] else {
+                throw FolioError.message("AX_DISCOVERY_MISSING repeat-button; no assumed click")
+            }
+            try await Task.sleep(for:.milliseconds(250))
+            var sawRepeat=false
+            let subscription=model.$isScanning.sink{if $0{sawRepeat=true}}
+            mark("REPEAT_BEGIN \(pass)")
+            try click(sheet,screen:repeatPoint)
+            try await wait("repeat button starts another scan"){sawRepeat}
+            try await wait("repeat scan completed",seconds:35){sawRepeat && model.isCurrent && !model.isScanning}
+            subscription.cancel()
+            try require(model.result?.totalRows==0,"Repeat must return same empty result")
+            try await Task.sleep(for:.milliseconds(300))
+            activeTargets=[
+                ["tag":"empty-after-\(pass)","role":"AXStaticText","label":L("Дубликаты не найдены"),"identifier":""],
+                ["tag":"repeat-after-\(pass)","role":"AXButton","label":L("Повторить поиск"),"identifier":"duplicate-scan-retry"],
+                ["tag":"close-after-\(pass)","role":"AXButton","label":L("Закрыть"),"identifier":"duplicate-scan-close"]
+            ]
+            result=try await external(activeTargets,pass:pass+1)
+            points=try inspect(sheet,result:result,targets:activeTargets)
+            mark("REPEAT_END \(pass)")
         }
-        try await Task.sleep(for:.milliseconds(250))
-        var sawRepeat = false
-        let subscription = model.$isScanning.sink { if $0 { sawRepeat = true } }
-        mark("REPEAT_BEGIN")
-        try click(sheet, screen: repeatPoint)
-        try await wait("repeat button starts another scan") { sawRepeat }
-        try await wait("repeat scan completed", seconds: 35) {
-            sawRepeat && model.isCurrent && !model.isScanning
-        }
-        subscription.cancel()
-        try require(model.result?.totalRows == 0, "Repeat must return the same empty result")
-        try await Task.sleep(for: .milliseconds(300))
-        let afterTargets: [[String:Any]] = [
-            ["tag":"empty-after-repeat","role":"AXStaticText","label":L("Дубликаты не найдены"),"identifier":""],
-            ["tag":"repeat-after-repeat","role":"AXButton","label":L("Повторить поиск"),"identifier":"duplicate-scan-retry"],
-            ["tag":"close-after-repeat","role":"AXButton","label":L("Закрыть"),"identifier":"duplicate-scan-close"]
-        ]
-        let secondResult=try await external(afterTargets,pass:2)
-        let second=try inspect(sheet,result:secondResult,targets:afterTargets)
-        guard let closePoint=second["close-after-repeat"] else {
+        guard let closePoint=points["close-after-3"] else {
             throw FolioError.message("AX_DISCOVERY_MISSING close-button; no assumed click")
         }
         mark("CLOSE_BEGIN")

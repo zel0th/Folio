@@ -211,7 +211,7 @@ def run(work, mode, exe, identifier, library, output, client, width, height, lan
                         complete_client({"status":"client_timeout"},active_pass); active=None
                 if last.startswith("AX_BEGIN ") and now-changed>8:
                     reason="in_process_ax_timeout"; break
-                if now-started>160:
+                if now-started>220:
                     reason="overall_timeout"; break
                 if logfile.stat().st_size>8*1024*1024:
                     reason="log_limit_during_ax" if last.startswith(("AX_BEGIN ","EXTERNAL_WAIT ")) else "log_limit"; break
@@ -238,9 +238,9 @@ def run(work, mode, exe, identifier, library, output, client, width, height, lan
     relevant=[line for line in log_text.splitlines() if line.startswith(("GEOMETRY_REQUEST","SHEET_GEOMETRY","AX_TARGET","EXTERNAL_RESULT"))]
     matching_stack="accessibilityHitTest" in sample and "AttributeGraph" in sample and "print_cycle" in sample
     local_hits=[line for line in log_text.splitlines() if line.startswith("AX_TARGET ")]
-    local_semantic_verified=len(local_hits)==6 and all("verified=true" in line for line in local_hits)
+    local_semantic_verified=len(local_hits)==12 and all("verified=true" in line for line in local_hits)
     return {"local_passed":passed,"local_semantic_verified":local_semantic_verified,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started,
-            "external_results":external_results,"external_verified":len(external_results)==2 and all(x.get("status")=="trusted_hits_verified" for x in external_results),
+            "external_results":external_results,"external_verified":len(external_results)==4 and all(x.get("status")=="trusted_hits_verified" for x in external_results),
             "requested_geometry":[width,height],"requested_language":language,"geometry_and_verified_targets":relevant,
             "matching_AX_AttributeGraph_sample":matching_stack,
             "captured_screenshots":captured,"missing_expected_screenshots":[name for name in expected if name not in captured]}
@@ -254,8 +254,10 @@ def main():
     if args.output.exists(): parser.error("Output directory must be new")
     args.output.mkdir(parents=True)
     report={"baseline":BASE,"diagnostic_source":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),"runs":[]}
-    if (ROOT/VIEW).read_text()!=base_file(VIEW):
-        raise RuntimeError("Production duplicate view must be exact baseline, not speculative patch")
+    if (ROOT/VIEW).read_text()==base_file(VIEW):
+        raise RuntimeError("Expected the native AppKit duplicate sheet candidate")
+    if not (ROOT/"Sources/Folio/Views/DuplicateReviewNativeView.swift").is_file():
+        raise RuntimeError("Native controller missing")
     with tempfile.TemporaryDirectory(prefix="folio-duplicate-modal-external-probe-") as tmp:
         work=Path(tmp); source=work/"fixture"
         fixtures(source); before_hashes=hashes(source)
@@ -277,15 +279,15 @@ def main():
             report["runs"].append(outcome)
     reproduced=any(x["matching_AX_AttributeGraph_sample"] and x["reason"] in (
         "in_process_ax_timeout","external_ax_heartbeat_stalled","log_limit_during_ax") for x in report["runs"])
-    if reproduced: report["result"]="baseline_ax_cycle_reproduced"
+    if reproduced: report["result"]="candidate_ax_cycle_reproduced"
     elif not all(x["external_verified"] for x in report["runs"]): report["result"]="external_ax_blocked_or_unverified"
     elif not all(x["local_passed"] and x["local_semantic_verified"] for x in report["runs"]): report["result"]="inconclusive_local_or_target_failed"
-    else: report["result"]="baseline_not_reproduced"
+    else: report["result"]="candidate_repeat_and_ax_pass"
     (args.output/"comparison.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
     # Diagnostic, not release gate: lack of reproduction, exact role identity
     # failure, or missing external permission must remain explicit.
-    if report["result"]!="baseline_ax_cycle_reproduced": sys.exit(2)
+    if report["result"]!="candidate_repeat_and_ax_pass": sys.exit(2)
 
 
 if __name__=="__main__":

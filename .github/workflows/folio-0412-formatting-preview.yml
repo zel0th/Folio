@@ -1,15 +1,15 @@
-name: Folio 0.4.12 native preview
+name: Folio 0.4.13 native preview
 on:
   push:
-    branches: [codex/auto-format-0.4.12]
+    branches: [codex/duplicate-native-0.4.13]
 permissions:
   contents: read
 concurrency:
-  group: folio-0412-formatting-preview
+  group: folio-0413-duplicate-native-preview
   cancel-in-progress: false
 jobs:
   macos-27-preview:
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/auto-format-0.4.12'
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/duplicate-native-0.4.13'
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
@@ -28,8 +28,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Full regression tests including NSTableView warning gate
         run: ./Scripts/test.sh
+      - name: Actual attached native duplicate sheet; three pointer repeats and exact AX leaves
+        run: python3 Scripts/probe-duplicate-modal.py --output build/DuplicateModalProbe
+      - name: Preserve repeat diagnostic even if unsuccessful
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio-0.4.13-native-duplicate-repeat
+          path: build/DuplicateModalProbe
+          if-no-files-found: warn
+          retention-days: 7
       - name: Build and verify ARM64 application
         id: package
         run: ./Scripts/build-app.sh
@@ -41,15 +52,15 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          test -f Folio-0.4.12-macOS-arm64.zip
-          unzip -t Folio-0.4.12-macOS-arm64.zip
-          shasum -a 256 Folio-0.4.12-macOS-arm64.zip > SHA256SUMS.txt
+          test -f Folio-0.4.13-macOS-arm64.zip
+          unzip -t Folio-0.4.13-macOS-arm64.zip
+          shasum -a 256 Folio-0.4.13-macOS-arm64.zip > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Folio-0.4.12-preview-macOS-27-arm64
+          name: Folio-0.4.13-preview-macOS-27-arm64
           path: |
-            dist/Folio-0.4.12-macOS-arm64.zip
+            dist/Folio-0.4.13-macOS-arm64.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -66,7 +77,7 @@ jobs:
         with:
           name: EPUBCheck-diagnostic-helper-macOS-27
           path: |
-            dist/Folio-0.4.12-macOS-arm64.zip
+            dist/Folio-0.4.13-macOS-arm64.zip
             build/EPUBCheckVerification/
           if-no-files-found: warn
           retention-days: 2
@@ -74,51 +85,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Folio-0.4.12-layout-macOS-27
-          path: build/LayoutSnapshots/*.png
-          if-no-files-found: warn
-          retention-days: 14
-  macos-26-regression:
-    needs: macos-27-preview
-    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/auto-format-0.4.12'
-    runs-on: macos-26
-    timeout-minutes: 55
-    steps:
-      - name: Confirm GitHub-hosted Apple Silicon runner
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$RUNNER_ARCH" = ARM64
-          test "$(uname -m)" = arm64
-          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
-          sw_vers
-          xcodebuild -version
-          swift --version
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Full regression tests including NSTableView warning gate
-        run: ./Scripts/test.sh
-      - name: Build and verify ARM64 application
-        run: ./Scripts/build-app.sh
-      - name: Verify native EPUBCheck and isolated helper
-        run: ./Scripts/test-epubcheck.sh
-      - name: Launch native application with disposable books
-        run: python3 Scripts/smoke-app.py
-      - name: Save EPUBCheck parity evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: EPUBCheck-parity-macOS-26
-          path: build/EPUBCheckVerification/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Save layout screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Folio-0.4.12-layout-macOS-26
-          path: build/LayoutSnapshots/*.png
+          name: Folio-0.4.13-layout-macOS-27
+          path: |
+            build/LayoutSnapshots/*.png
+            build/AppIcon.iconset/icon_512x512@2x.png
           if-no-files-found: warn
           retention-days: 14
