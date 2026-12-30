@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import Darwin
 import ImageIO
+import CoreGraphics
 import FolioCore
 
 struct BookItem: Identifiable, Equatable, Sendable {
@@ -26,6 +27,10 @@ struct BookItem: Identifiable, Equatable, Sendable {
     var coverData: Data? {
         inlineCoverData ?? thumbnailURL.flatMap { LibraryCoverDataCache.shared.data(at: $0) }
     }
+    // A catalog thumbnail is already content-addressed. Let the renderer check
+    // its decoded cache before loading or hashing compressed bytes again.
+    var coverThumbnailURL: URL? { thumbnailURL }
+    var inlineCoverForRendering: Data? { inlineCoverData }
 }
 
 private final class LibraryCoverDataCache: @unchecked Sendable {
@@ -56,6 +61,79 @@ private final class LibraryCoverDataCache: @unchecked Sendable {
     }
     func retainTemporarily(_ data: Data, at url: URL) {
         cache.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
+    }
+}
+
+
+// Keep downsampled decoded thumbnails at their actual display size. The
+// compressed bytes remain in the existing data cache only when they are read.
+// Content-addressed URLs invalidate naturally when an EPUB gets a new cover.
+@MainActor final class LibraryThumbnailRenderCache {
+    static let shared = LibraryThumbnailRenderCache()
+    private struct Key: Hashable {
+        let url: URL
+        let pixelBucket: Int
+    }
+    private struct Entry {
+        let image: CGImage
+        let bytes: Int
+        var lastUse: UInt64
+    }
+    private let maximumBytes: Int
+    private let maximumEntries: Int
+    private var entries: [Key: Entry] = [:]
+    private var clock: UInt64 = 0
+    private(set) var totalBytes: Int = 0
+    var count: Int { entries.count }
+
+    init(maximumBytes: Int = 12 * 1024 * 1024, maximumEntries: Int = 96) {
+        self.maximumBytes = max(0, maximumBytes)
+        self.maximumEntries = max(0, maximumEntries)
+    }
+
+    static func bucket(for maxPixel: Double) -> Int {
+        let requested = maxPixel.isFinite ? max(1, min(960, maxPixel)) : 128
+        return [128, 256, 512, 768, 960].first { Double($0) >= requested } ?? 960
+    }
+
+    func image(at url: URL, maxPixel: Double) -> CGImage? {
+        let key = Key(url: url, pixelBucket: Self.bucket(for: maxPixel))
+        clock &+= 1
+        if var cached = entries[key] {
+            cached.lastUse = clock
+            entries[key] = cached
+            return cached.image
+        }
+        guard let data = LibraryCoverDataCache.shared.data(at: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: key.pixelBucket,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { return nil }
+        let (bytes, overflow) = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
+        guard !overflow, bytes > 0, bytes <= maximumBytes, maximumEntries > 0 else { return image }
+        while (entries.count >= maximumEntries || totalBytes > maximumBytes - bytes),
+              let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse }) {
+            entries.removeValue(forKey: oldest.key)
+            totalBytes -= oldest.value.bytes
+        }
+        entries[key] = Entry(image: image, bytes: bytes, lastUse: clock)
+        totalBytes += bytes
+        return image
+    }
+
+    // Generated catalog JPEGs have their EXIF orientation transformed already.
+    // Read dimensions without allocating another full-resolution NSImage.
+    func aspect(at url: URL) -> CGFloat? {
+        guard let data = LibraryCoverDataCache.shared.data(at: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+              let h = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+              w.doubleValue > 0, h.doubleValue > 0 else { return nil }
+        return CGFloat(w.doubleValue / h.doubleValue)
     }
 }
 

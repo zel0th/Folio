@@ -441,7 +441,7 @@ struct LibraryView: View {
             collectionFocused = true
         } label: {
             HStack(spacing: 14) {
-                CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "", compact: true).frame(width: 35, height: 49)
+                CoverView(data: book.inlineCoverForRendering, title: book.metadata.title, author: book.metadata.authors.first ?? "", compact: true, thumbnailURL: book.coverThumbnailURL).frame(width: 35, height: 49)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(bookTitle(book)).font(.body.weight(.medium)).lineLimit(2)
                     if book.metadata.authors.count > 1 {
@@ -512,11 +512,16 @@ struct CoverView: View {
     let title: String
     let author: String
     var compact = false
+    var thumbnailURL: URL? = nil
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { geometry in
             Group {
-                if let data, let image = NSImage(data: data) {
+                if let thumbnailURL,
+                   let image = LibraryThumbnailRenderCache.shared.image(at: thumbnailURL, maxPixel: Double(max(geometry.size.width, geometry.size.height) * displayScale)) {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: geometry.size.width, height: geometry.size.height)
+                } else if let data, let image = NSImage(data: data) {
                     Image(nsImage: image).resizable().scaledToFit().frame(width: geometry.size.width, height: geometry.size.height)
                 } else {
                     ZStack(alignment: .leading) {
@@ -545,7 +550,7 @@ private struct BookTile: View {
     let isSelected: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "").aspectRatio(0.68, contentMode: .fit)
+            CoverView(data: book.inlineCoverForRendering, title: book.metadata.title, author: book.metadata.authors.first ?? "", thumbnailURL: book.coverThumbnailURL).aspectRatio(0.68, contentMode: .fit)
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.metadata.title).font(.system(.body, weight: .medium)).lineLimit(2)
                 Text(book.metadata.authors.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -575,7 +580,10 @@ private struct BookInspector: View {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
     private var coverAspect: CGFloat {
-        guard let data = book.coverData, let image = NSImage(data: data), image.size.height > 0 else { return 0.68 }
+        if let url = book.coverThumbnailURL, let aspect = LibraryThumbnailRenderCache.shared.aspect(at: url) {
+            return max(0.2, min(3, aspect))
+        }
+        guard let data = book.inlineCoverForRendering, let image = NSImage(data: data), image.size.height > 0 else { return 0.68 }
         return max(0.2, min(3, image.size.width / image.size.height))
     }
     var body: some View {
@@ -583,7 +591,7 @@ private struct BookInspector: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                CoverView(data: book.coverData, title: book.metadata.title, author: book.metadata.authors.first ?? "")
+                CoverView(data: book.inlineCoverForRendering, title: book.metadata.title, author: book.metadata.authors.first ?? "", thumbnailURL: book.coverThumbnailURL)
                     .aspectRatio(coverAspect, contentMode: .fit).frame(maxWidth: .infinity).padding(.top, 10)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(book.metadata.title).font(.title2.weight(.semibold)).textSelection(.enabled)

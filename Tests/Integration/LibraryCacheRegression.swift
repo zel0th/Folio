@@ -1,4 +1,8 @@
 import Foundation
+import CryptoKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import FolioCore
 
 private func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
@@ -14,6 +18,53 @@ private final class ScanProgress: @unchecked Sendable {
 
 @main
 struct LibraryCacheRegression {
+    @MainActor private static func checkDecodedThumbnails(root: URL) throws {
+        let color = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data:nil,width:960,height:720,bitsPerComponent:8,bytesPerRow:960*4,space:color,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else {fatalError("Synthetic cover context")}
+        context.setFillColor(red:0.4,green:0.1,blue:0.8,alpha:1)
+        context.fill(CGRect(x:0,y:0,width:960,height:720))
+        guard let original=context.makeImage() else {fatalError("Synthetic cover image")}
+        let encoded=NSMutableData()
+        guard let dest=CGImageDestinationCreateWithData(encoded,UTType.jpeg.identifier as CFString,1,nil) else {fatalError("Synthetic JPEG destination")}
+        CGImageDestinationAddImage(dest,original,nil)
+        try require(CGImageDestinationFinalize(dest),"Synthetic JPEG encoded")
+        let data=encoded as Data
+        let digest=SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+        let url=root.appendingPathComponent(digest).appendingPathExtension("jpg")
+        try data.write(to:url)
+
+        let cache=LibraryThumbnailRenderCache(maximumBytes:1024*1024,maximumEntries:2)
+        try require(LibraryThumbnailRenderCache.bucket(for:Double(49*2))==128 && LibraryThumbnailRenderCache.bucket(for:130)==256 && LibraryThumbnailRenderCache.bucket(for:2000)==960,"Stable display-size buckets")
+        guard let first=cache.image(at:url,maxPixel:80),let second=cache.image(at:url,maxPixel:100) else {fatalError("Synthetic thumbnail decode")}
+        try require(max(first.width,first.height)<=128 && first === second,"Small catalog row reuses same decoded size bucket")
+        try require(cache.count==1 && cache.totalBytes==first.bytesPerRow*first.height,"Decoded bytes counted only once")
+        guard let aspect=cache.aspect(at:url) else {fatalError("Synthetic aspect")}
+        try require(abs(aspect-CGFloat(4.0/3.0))<0.01,"Aspect reads encoded dimensions")
+        guard let medium=cache.image(at:url,maxPixel:430) else {fatalError("Medium decode")}
+        try require(max(medium.width,medium.height)<=512,"Detail preview decodes only its required size")
+        _=cache.image(at:url,maxPixel:240)
+        try require(cache.count<=2 && cache.totalBytes<=1024*1024,"Deterministic byte and entry budget")
+        let previousCount=cache.count,previousBytes=cache.totalBytes
+        guard let huge=cache.image(at:url,maxPixel:960) else {fatalError("Large decode")}
+        try require(max(huge.width,huge.height)<=960 && cache.count==previousCount && cache.totalBytes==previousBytes,"Oversize decoded image returned but not retained")
+        // A cover edit generates a different content-addressed URL, not an
+        // in-place overwrite; the previous decoded view cannot be returned.
+        context.setFillColor(red:0.8,green:0.2,blue:0.1,alpha:1)
+        context.fill(CGRect(x:0,y:0,width:960,height:720))
+        guard let replacement=context.makeImage() else {fatalError("Replacement synthetic cover")}
+        let replacementBytes=NSMutableData()
+        guard let replacementDest=CGImageDestinationCreateWithData(replacementBytes,UTType.jpeg.identifier as CFString,1,nil) else {fatalError("Replacement JPEG destination")}
+        CGImageDestinationAddImage(replacementDest,replacement,nil)
+        try require(CGImageDestinationFinalize(replacementDest),"Replacement JPEG encoded")
+        let changed=replacementBytes as Data
+        let changedDigest=SHA256.hash(data:changed).map { String(format:"%02x",$0) }.joined()
+        try require(changedDigest != digest,"Different cover changes its content identity")
+        let changedURL=root.appendingPathComponent(changedDigest).appendingPathExtension("jpg")
+        try changed.write(to:changedURL)
+        guard let changedImage=cache.image(at:changedURL,maxPixel:100) else {fatalError("Replacement decode")}
+        try require(changedImage !== first,"Replacement cover never returns the previously decoded image")
+        print("Decoded thumbnail reuse, pixel bounds, content identity and LRU budget verified.")
+    }
     static func main() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("folio-cache-test-\(UUID().uuidString)")
@@ -21,6 +72,7 @@ struct LibraryCacheRegression {
         let cacheDirectory = root.appendingPathComponent("Cache")
         try fm.createDirectory(at: library, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
+        try await checkDecodedThumbnails(root: root)
         let fixtureFolder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let fixtures = try fm.contentsOfDirectory(at: fixtureFolder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "epub" }
         guard let fixture = fixtures.first else { fatalError("No fixture EPUB") }
