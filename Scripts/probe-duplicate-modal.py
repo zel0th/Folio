@@ -237,7 +237,9 @@ def run(work, mode, exe, identifier, library, output, client, width, height, lan
     sample=sample_path.read_text(errors="replace") if sample_path.exists() else ""
     relevant=[line for line in log_text.splitlines() if line.startswith(("GEOMETRY_REQUEST","SHEET_GEOMETRY","AX_TARGET","EXTERNAL_RESULT"))]
     matching_stack="accessibilityHitTest" in sample and "AttributeGraph" in sample and "print_cycle" in sample
-    return {"local_passed":passed,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started,
+    local_hits=[line for line in log_text.splitlines() if line.startswith("AX_TARGET ")]
+    local_semantic_verified=len(local_hits)==6 and all("verified=true" in line for line in local_hits)
+    return {"local_passed":passed,"local_semantic_verified":local_semantic_verified,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started,
             "external_results":external_results,"external_verified":len(external_results)==2 and all(x.get("status")=="trusted_hits_verified" for x in external_results),
             "requested_geometry":[width,height],"requested_language":language,"geometry_and_verified_targets":relevant,
             "matching_AX_AttributeGraph_sample":matching_stack,
@@ -276,8 +278,8 @@ def main():
     reproduced=any(x["matching_AX_AttributeGraph_sample"] and x["reason"] in (
         "in_process_ax_timeout","external_ax_heartbeat_stalled","log_limit_during_ax") for x in report["runs"])
     if reproduced: report["result"]="baseline_ax_cycle_reproduced"
-    elif not all(x["local_passed"] for x in report["runs"]): report["result"]="inconclusive_local_or_target_failed"
     elif not all(x["external_verified"] for x in report["runs"]): report["result"]="external_ax_blocked_or_unverified"
+    elif not all(x["local_passed"] and x["local_semantic_verified"] for x in report["runs"]): report["result"]="inconclusive_local_or_target_failed"
     else: report["result"]="baseline_not_reproduced"
     (args.output/"comparison.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)

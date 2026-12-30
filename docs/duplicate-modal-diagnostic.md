@@ -62,3 +62,29 @@ Fixture main-actor heartbeat must stall for external AX hangs; only fixture
 process sampled, require matching accessibilityHitTest/AttributeGraph/print_cycle
 stack to call baseline reproduced. Screenshots optional supplemental evidence.
 Even a reproduced baseline is a diagnostic finding, not a release candidate.
+
+
+## Third diagnostic: discover exact AX sheet descendants before hit-testing
+
+Second run's trusted preflight succeeded, actual Russian/English sheets appeared,
+hosted 1024×712 at 1x could not match owner 1710×1072 at 2x. Artifact
+SHA-256 073f42e78492de0e3211ae5230e76b852d94a8632b6397fb48c9b07af23fad04
+confirmed the previous assumed status coordinate corresponded visually to
+the status text, but the in-process hit returned AXGroup → AXSheet → AXWindow →
+AXApplication, not a verified leaf. Both runs terminated before any external
+request, so external AX behavior still wasn't tested.
+
+Now the public external AX client runs FIRST for each empty report, searches
+only the fixture app's single actual AXSheet (AXSheets/direct window children),
+and takes at most 64 descendants, bounded depth 8. Exact role + identifier or
+localized title/value identify each target; obtain AXPosition/AXSize, hit
+their real frame centers, verify returned PID and role/identity. Record
+discovery and hit match separately, including group/unavailable/ambiguous
+status. Missing status leaf does not suppress external action for actual
+Repeat/Close buttons. In-process checks at discovered frames and model
+transition on local fixture clicks are independent; no guessed button clicks
+when exact frame unavailable. A trusted partial mismatch is not a passed
+identity assertion. Every result still requires matched app-level
+accessibilityHitTest/AttributeGraph/print_cycle sample and stall to report
+baseline reproduction. Geometry/display mismatch remains explicitly recorded.
+No production changes or authorization changes.

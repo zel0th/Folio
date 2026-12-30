@@ -52,16 +52,15 @@ enum DuplicateModalProbeBridge {
     }
 
     private static func ax(_ window: NSWindow, point: NSPoint, tag: String,
-                           role: String, label: String, identifier: String = "") throws -> [String: Any] {
+                           role: String, label: String, identifier: String = "") throws -> Bool {
         mark("AX_BEGIN \(tag)")
         let hit = NSApp.accessibilityHitTest(point) as? NSObject
-        mark("AX_END \(tag)")
-        try require(window.isVisible, "The synthetic sheet must remain visible after AX")
         var node = hit
         var matched = false
         var details: [[String: String]] = []
-        // Only inspect the hit element and at most three ancestors, NOT the
-        // entire accessibility tree of 300 books.
+        // The point came from the external descendant's actual AX frame.
+        // A status hit may still resolve to a containing group. Record,
+        // never treat that as a verified leaf.
         for _ in 0..<4 {
             guard let object = node else { break }
             let info = ["role":attribute(object,"accessibilityRole"),
@@ -76,20 +75,14 @@ enum DuplicateModalProbeBridge {
             let selector = NSSelectorFromString("accessibilityParent")
             node = object.responds(to: selector) ? object.perform(selector)?.takeUnretainedValue() as? NSObject : nil
         }
+        mark("AX_END \(tag)")
+        try require(window.isVisible, "The synthetic sheet must remain visible after AX")
         let diagnostic = try JSONSerialization.data(withJSONObject: details, options: [.sortedKeys])
         FileHandle.standardOutput.write(Data(("AX_TARGET \(tag) verified=\(matched) " + String(decoding: diagnostic, as: UTF8.self) + "\n").utf8))
-        try require(matched, "AX_TARGET_INVALID \(tag); cannot establish exact accessibility hit")
-        // AXUIElementCopyElementAtPosition uses Quartz's top-left screen
-        // coordinates, AppKit uses bottom-left. Use the primary screen origin;
-        // do not change the display resolution or backing scale.
-        guard let primary = NSScreen.screens.first else { throw FolioError.message("Missing primary display") }
-        let bounds = CGDisplayBounds(CGMainDisplayID())
-        return ["tag":tag, "x":bounds.minX + point.x - primary.frame.minX,
-                "y":bounds.minY + primary.frame.maxY - point.y,
-                "role":role, "label":label, "identifier":identifier]
+        return matched
     }
 
-    private static func external(_ targets: [[String: Any]], pass: Int) async throws {
+    private static func external(_ targets: [[String: Any]], pass: Int) async throws -> [String: Any] {
         guard let directory = ProcessInfo.processInfo.environment["FOLIO_DUPLICATE_EXTERNAL_AX"],
               let bundle = Bundle.main.bundleIdentifier else { throw FolioError.message("Missing isolated external AX root") }
         let root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -106,10 +99,40 @@ enum DuplicateModalProbeBridge {
         }
         try require(FileManager.default.fileExists(atPath: response.path), "External AX runner response missing")
         let bytes = try Data(contentsOf: response)
+        let result = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] ?? [:]
         FileHandle.standardOutput.write(Data(("EXTERNAL_RESULT " + String(decoding:bytes,as:UTF8.self) + "\n").utf8))
-        // Permission unavailable, invalid target, client error or client-only
-        // timeout are diagnostics, never a successful external AX assertion.
-        // Continue to local Repeat/Close so we can separate those behaviors.
+        return result
+    }
+
+    private static func pointFromFrame(_ result: [String: Any], tag: String) -> NSPoint? {
+        guard let row = (result["targets"] as? [[String:Any]])?.first(where: { $0["tag"] as? String == tag }),
+              row["discovered"] as? Bool == true,
+              let frame = row["frame"] as? [String:Double],
+              let x = frame["x"], let y = frame["y"], let w = frame["width"], let h = frame["height"],
+              w > 0, h > 0, let primary = NSScreen.screens.first else { return nil }
+        let quartz = CGDisplayBounds(CGMainDisplayID())
+        return NSPoint(x: CGFloat(x+w/2)-quartz.minX+primary.frame.minX,
+                       y: primary.frame.maxY-(CGFloat(y+h/2)-quartz.minY))
+    }
+
+    private static func inspect(_ sheet: NSWindow, result: [String:Any], targets: [[String:Any]]) throws -> [String:NSPoint] {
+        var points: [String:NSPoint] = [:]
+        for target in targets {
+            guard let tag=target["tag"] as? String, let role=target["role"] as? String,
+                  let label=target["label"] as? String, let identifier=target["identifier"] as? String else { continue }
+            guard let point=pointFromFrame(result,tag:tag) else {
+                FileHandle.standardOutput.write(Data(("AX_TARGET \(tag) verified=false no_exact_descendant_frame\n").utf8))
+                continue
+            }
+            let sheetRect = sheet.contentRect(forFrameRect: sheet.frame)
+            guard sheetRect.contains(point) else {
+                FileHandle.standardOutput.write(Data(("AX_TARGET \(tag) verified=false frame_outside_sheet\n").utf8))
+                continue
+            }
+            points[tag]=point
+            _ = try ax(sheet,point:point,tag:tag,role:role,label:label,identifier:identifier)
+        }
+        return points
     }
 
     private static func capture(_ window: NSWindow, name: String) async {
@@ -205,19 +228,20 @@ enum DuplicateModalProbeBridge {
         await capture(parent, name: "grouped-library-with-sheet")
         await capture(sheet, name: "empty-duplicate-sheet")
         let rect = sheet.contentRect(forFrameRect: sheet.frame)
-        // Use the status TEXT below the center icon (previous probe sampled
-        // the geometric center and discarded the AX element).
-        let center = NSPoint(x: rect.midX, y: rect.midY - 50)
-        let repeatPoint = point(sheet, fractionX: 0.10, fromBottom: 34)
-        let closePoint = point(sheet, fractionX: 0.94, fromBottom: 34)
         FileHandle.standardOutput.write(Data(("SHEET_GEOMETRY \(sheet.frame) SCALE \(sheet.backingScaleFactor)\n").utf8))
-        var targets: [[String: Any]] = []
-        targets.append(try ax(sheet, point: center, tag: "empty-status", role: "AXStaticText", label: L("Дубликаты не найдены")))
-        targets.append(try ax(sheet, point: repeatPoint, tag: "repeat-button", role: "AXButton", label: L("Повторить поиск"), identifier: "duplicate-scan-retry"))
-        targets.append(try ax(sheet, point: closePoint, tag: "close-button", role: "AXButton", label: L("Закрыть"), identifier: "duplicate-scan-close"))
-        try await external(targets, pass: 1)
-        try await Task.sleep(for: .milliseconds(250))
-        _ = try ax(sheet, point: center, tag: "empty-status-second-pass", role: "AXStaticText", label: L("Дубликаты не найдены"))
+        let targets: [[String: Any]] = [
+            ["tag":"empty-status", "role":"AXStaticText", "label":L("Дубликаты не найдены"), "identifier":""],
+            ["tag":"repeat-button", "role":"AXButton", "label":L("Повторить поиск"), "identifier":"duplicate-scan-retry"],
+            ["tag":"close-button", "role":"AXButton", "label":L("Закрыть"), "identifier":"duplicate-scan-close"]
+        ]
+        // The public AX client discovers sheet descendants and hits their actual
+        // AX frames FIRST. In-process role mismatch cannot suppress it.
+        let firstResult=try await external(targets,pass:1)
+        let first=try inspect(sheet,result:firstResult,targets:targets)
+        guard let repeatPoint=first["repeat-button"] else {
+            throw FolioError.message("AX_DISCOVERY_MISSING repeat-button; no assumed click")
+        }
+        try await Task.sleep(for:.milliseconds(250))
         var sawRepeat = false
         let subscription = model.$isScanning.sink { if $0 { sawRepeat = true } }
         mark("REPEAT_BEGIN")
@@ -229,12 +253,16 @@ enum DuplicateModalProbeBridge {
         subscription.cancel()
         try require(model.result?.totalRows == 0, "Repeat must return the same empty result")
         try await Task.sleep(for: .milliseconds(300))
-        let afterRepeat = [
-            try ax(sheet, point: center, tag: "empty-after-repeat", role: "AXStaticText", label: L("Дубликаты не найдены")),
-            try ax(sheet, point: repeatPoint, tag: "repeat-after-repeat", role: "AXButton", label: L("Повторить поиск"), identifier: "duplicate-scan-retry"),
-            try ax(sheet, point: closePoint, tag: "close-after-repeat", role: "AXButton", label: L("Закрыть"), identifier: "duplicate-scan-close")
+        let afterTargets: [[String:Any]] = [
+            ["tag":"empty-after-repeat","role":"AXStaticText","label":L("Дубликаты не найдены"),"identifier":""],
+            ["tag":"repeat-after-repeat","role":"AXButton","label":L("Повторить поиск"),"identifier":"duplicate-scan-retry"],
+            ["tag":"close-after-repeat","role":"AXButton","label":L("Закрыть"),"identifier":"duplicate-scan-close"]
         ]
-        try await external(afterRepeat, pass: 2)
+        let secondResult=try await external(afterTargets,pass:2)
+        let second=try inspect(sheet,result:secondResult,targets:afterTargets)
+        guard let closePoint=second["close-after-repeat"] else {
+            throw FolioError.message("AX_DISCOVERY_MISSING close-button; no assumed click")
+        }
         mark("CLOSE_BEGIN")
         try click(sheet, screen: closePoint)
         try await wait("Close dismisses the real attached sheet") { parent.attachedSheet == nil }
