@@ -186,7 +186,11 @@ def run(work, mode, exe, identifier, library, output):
     if phase.exists(): last=phase.read_text(errors="replace")
     subprocess.run(["defaults","delete",identifier],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False,timeout=5)
     passed=reason is None and status==0 and last=="PASS"
-    return {"passed":passed,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started}
+    captured=sorted(path.name for path in captures.glob("*.png"))
+    expected=["grouped-library-with-sheet.png","empty-duplicate-sheet.png"]
+    if passed: expected.append("library-after-close.png")
+    return {"passed":passed,"reason":reason,"status":status,"last_phase":last,"elapsed_s":time.monotonic()-started,
+            "captured_screenshots":captured,"missing_expected_screenshots":[name for name in expected if name not in captured]}
 
 
 def main():

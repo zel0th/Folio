@@ -27,7 +27,9 @@ NSApplication AX hit-test at center and controls, uses local mouse events for
 Repeat and Close, and checks main runloop, library selection and fixture bytes.
 The probe captures its own synthetic grouped library and empty sheet before AX,
 and the library after successful Close, using WindowServer capture of specific
-fixture window IDs. External watchdog recognizes a timeout only after explicit AX_BEGIN phase;
+fixture window IDs. Screenshots are supplementary: a hosted capture failure is
+reported separately (including missing expected filenames), never used to skip
+or pass the actual AX/Repeat/Close gate. External watchdog recognizes a timeout only after explicit AX_BEGIN phase;
 does not access any real library or installed app.
 
 Gate: only a reproduced baseline empty AX timeout and successful after on same
