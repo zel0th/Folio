@@ -24,13 +24,21 @@ import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "c9c71b2206aedfdd07110fa36dea98587dc08bb6"
+# The 0.4.14 candidate changes only toolbar accessibility labels. Pin the
+# exact reviewed library presentation; the duplicate sheet and its hooks must
+# remain subject to the same guard as the released 0.4.12 presentation.
+REVIEWED_UX = "e96ade7e974c70b0ce9431dda24aaf5bbe744872"
 VIEW = "Sources/Folio/Views/LibraryMaintenanceView.swift"
 LIBRARY = "Sources/Folio/Views/LibraryView.swift"
 APP = "Sources/Folio/FolioApp.swift"
 
 
+def commit_file(commit, path):
+    return subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT).decode()
+
+
 def base_file(path):
-    return subprocess.check_output(["git", "show", f"{BASE}:{path}"], cwd=ROOT).decode()
+    return commit_file(BASE, path)
 
 
 def replace_once(source, before, after):
@@ -39,13 +47,68 @@ def replace_once(source, before, after):
     return source.replace(before, after)
 
 
+def reviewed_presentation():
+    # Independently reconstruct the four reviewed changes from the historical
+    # source. No whitespace normalization, regex exceptions or broad diff
+    # filtering: any other byte change, including the duplicate sheet, fails.
+    expected = base_file(LIBRARY)
+    for symbol, tag, title in (
+        ("square.grid.2x2", 0, "Обложки"),
+        ("list.bullet.indent", 1, "Дерево книг"),
+        ("rectangle.grid.1x2", 2, "Дерево с обложками"),
+    ):
+        before = f'Image(systemName: "{symbol}").tag({tag}).help(L("{title}"))'
+        expected = replace_once(expected, before, before + f'.accessibilityLabel(L("{title}"))')
+    expected = replace_once(expected,
+        'Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }\n'
+        '                    .help(L("Показать сведения о книге"))',
+        'Button { inspectorVisible.toggle() } label: {\n'
+        '                    Label(L(inspectorVisible ? "Скрыть сведения о книге" : "Показать сведения о книге"), systemImage: "sidebar.right")\n'
+        '                }\n'
+        '                .help(L(inspectorVisible ? "Скрыть сведения о книге" : "Показать сведения о книге"))')
+    pinned = commit_file(REVIEWED_UX, LIBRARY)
+    if expected != pinned:
+        raise RuntimeError("Reviewed toolbar accessibility delta does not match pinned candidate")
+    return {LIBRARY: pinned, APP: base_file(APP)}
+
+
+def require_presentation(name, source, expected):
+    if source != expected[name]:
+        raise RuntimeError(f"Unrelated presentation delta in {name}")
+
+
+def check_guard(expected):
+    # The same guard used for the real injected sources must reject
+    # unrelated changes, duplicate presentation changes, altered toolbar
+    # labels and changes to the app entry point. Test only copies in memory.
+    library, app = expected[LIBRARY], expected[APP]
+    negatives = [
+        (LIBRARY, base_file(LIBRARY)),
+        (LIBRARY, library + "\n// Unreviewed extra change"),
+        (LIBRARY, replace_once(library, ".disabled(store.books.isEmpty)", ".disabled(false)")),
+        (LIBRARY, replace_once(library, "onClose: { maintenance = nil },\n                    catalogGeneration:", "onClose: {},\n                    catalogGeneration:")),
+        (LIBRARY, replace_once(library, '.accessibilityLabel(L("Обложки"))', '.accessibilityLabel(L("Другой вид"))')),
+        (APP, app + "\n// Unreviewed app entry change"),
+    ]
+    for name, changed in negatives:
+        try:
+            require_presentation(name, changed, expected)
+        except RuntimeError as error:
+            if str(error) != f"Unrelated presentation delta in {name}":
+                raise
+        else:
+            raise RuntimeError(f"Presentation guard accepted unexpected change in {name}")
+    print(f"PASS pinned presentation guard: {len(negatives)} rejected mutations", flush=True)
+
+
 def inject_hooks(folder):
     # The normal real Folio scene and normal sheet presentation are used.
     # Both executables receive identical two tiny entry/model hooks in *copies*.
+    expected = reviewed_presentation()
+    check_guard(expected)
     for name in (LIBRARY, APP):
-        source = (ROOT / name).read_text()
-        if source != base_file(name):
-            raise RuntimeError(f"Unrelated presentation delta in {name}")
+        source = (ROOT / name).read_bytes().decode("utf-8")
+        require_presentation(name, source, expected)
         if name == LIBRARY:
             source = replace_once(source,
                 "DuplicateBooksView(books: store.books, reveal: store.reveal, onClose: { maintenance = nil },",
@@ -248,8 +311,16 @@ def run(work, mode, exe, identifier, library, output, client, width, height, lan
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--output",type=Path)
+    parser.add_argument("--check-source-only", action="store_true",
+                        help="Verify pinned presentation and hook injection in temporary copies without launching an app")
     args=parser.parse_args()
+    if args.check_source_only:
+        with tempfile.TemporaryDirectory(prefix="folio-duplicate-source-preflight-") as tmp:
+            inject_hooks(Path(tmp))
+        print("PASS exact reviewed production source and test-only hook injection", flush=True)
+        return
+    if args.output is None: parser.error("--output is required for native probe")
     if sys.platform!="darwin": parser.error("Native hosted macOS only")
     if args.output.exists(): parser.error("Output directory must be new")
     args.output.mkdir(parents=True)
@@ -260,15 +331,16 @@ def main():
         raise RuntimeError("Native controller missing")
     with tempfile.TemporaryDirectory(prefix="folio-duplicate-modal-external-probe-") as tmp:
         work=Path(tmp); source=work/"fixture"
+        inject_hooks(work)
         fixtures(source); before_hashes=hashes(source)
-        inject_hooks(work); build_modules(work)
+        build_modules(work)
         client=work/"external-ax-client"
         subprocess.run(["swiftc","-parse-as-library","-O",str(ROOT/"Tests/Integration/DuplicateModalAXClient.swift"),"-o",str(client)],
                        check=True,timeout=120)
         preflight=subprocess.run([str(client),"--trust-only"],capture_output=True,text=True,check=True,timeout=10)
         report["external_permission_preflight"]=json.loads(preflight.stdout)
         print("EXTERNAL_AX_PREFLIGHT",preflight.stdout.strip(),flush=True)
-        # Only exact v0.4.12 production source. Fresh separate process and
+        # Only the exact pinned production presentation. Fresh separate process and
         # bundle ID for each size/language; no display-resolution changes.
         for mode,width,height,language in [("large-ru",1710,1072,"ru"),("compact-en",1024,712,"en")]:
             target=work/(mode+"-library"); shutil.copytree(source,target)
