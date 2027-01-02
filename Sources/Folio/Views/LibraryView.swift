@@ -54,9 +54,9 @@ struct LibraryView: View {
                 Button(action: store.refresh) { Label(L("Обновить"), systemImage: "arrow.clockwise") }
                     .help(L("Обновить библиотеку")).disabled(store.isBusy || store.libraryURL == nil)
                 Picker(L("Вид"), selection: $viewStyle) {
-                    Image(systemName: "square.grid.2x2").tag(0).help(L("Обложки"))
-                    Image(systemName: "list.bullet.indent").tag(1).help(L("Дерево книг"))
-                    Image(systemName: "rectangle.grid.1x2").tag(2).help(L("Дерево с обложками"))
+                    Image(systemName: "square.grid.2x2").tag(0).help(L("Обложки")).accessibilityLabel(L("Обложки"))
+                    Image(systemName: "list.bullet.indent").tag(1).help(L("Дерево книг")).accessibilityLabel(L("Дерево книг"))
+                    Image(systemName: "rectangle.grid.1x2").tag(2).help(L("Дерево с обложками")).accessibilityLabel(L("Дерево с обложками"))
                 }.pickerStyle(.segmented).frame(width: 114)
                     .accessibilityIdentifier("library-view-mode")
                 Menu {
@@ -66,8 +66,10 @@ struct LibraryView: View {
                         .disabled(store.books.isEmpty)
                 } label: { Label(L("Обслуживание библиотеки"), systemImage: "ellipsis.circle") }
                     .disabled(store.isBusy || store.libraryURL == nil)
-                Button { inspectorVisible.toggle() } label: { Label(L("Сведения о книге"), systemImage: "sidebar.right") }
-                    .help(L("Показать сведения о книге"))
+                Button { inspectorVisible.toggle() } label: {
+                    Label(L(inspectorVisible ? "Скрыть сведения о книге" : "Показать сведения о книге"), systemImage: "sidebar.right")
+                }
+                .help(L(inspectorVisible ? "Скрыть сведения о книге" : "Показать сведения о книге"))
             }
         }
         .sheet(item: $maintenance) { action in

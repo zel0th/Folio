@@ -9,6 +9,11 @@ import Foundation
         precondition(FolioLocalization.resolvedLanguage(selection: "broken", preferred: ["ru-RU"]) == "en")
         for language in ["en", "de", "fr", "es"] {
             precondition(FolioLocalization.string("Библиотека", language: language) != "Библиотека")
+            let show = FolioLocalization.string("Показать сведения о книге", language: language)
+            let hide = FolioLocalization.string("Скрыть сведения о книге", language: language)
+            precondition(show != hide && hide != "Скрыть сведения о книге")
+            let styles = ["Обложки", "Дерево книг", "Дерево с обложками"].map { FolioLocalization.string($0, language: language) }
+            precondition(Set(styles).count == 3 && !styles.contains("Дерево книг") && !styles.contains("Дерево с обложками"))
             precondition(FolioLocalization.string("My original book title", language: language) == "My original book title")
             let issue = FolioLocalization.string("Отсутствует ресурс: OPS/Текст.xhtml", language: language)
             precondition(issue.contains("OPS/Текст.xhtml") && !issue.contains("Отсутствует"))

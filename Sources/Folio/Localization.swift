@@ -242,6 +242,7 @@ EPUB содержит цифровую подпись. Удаление ресу
 Вид|View|Ansicht|Présentation|Vista
 Сведения о книге|Book information|Buchinformationen|Informations du livre|Información del libro
 Показать сведения о книге|Show book information|Buchinformationen anzeigen|Afficher les informations du livre|Mostrar información del libro
+Скрыть сведения о книге|Hide book information|Buchinformationen ausblenden|Masquer les informations du livre|Ocultar información del libro
 Выберите книгу|Select a book|Buch auswählen|Sélectionnez un livre|Seleccione un libro
 Здесь появятся обложка и сведения.|The cover and book details appear here.|Hier erscheinen Cover und Buchinformationen.|La couverture et les informations apparaîtront ici.|Aquí aparecerán la portada y la información.
 Показать в Finder|Show in Finder|Im Finder zeigen|Afficher dans le Finder|Mostrar en Finder
