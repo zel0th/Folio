@@ -1,0 +1,143 @@
+name: Publish already verified Folio 0.4.14
+on:
+  push:
+    branches: [codex/publish-0.4.14]
+    paths: ['.github/workflows/publish-folio-0414-verified.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: folio-publish-0414
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Folio' && github.ref == 'refs/heads/codex/publish-0.4.14'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/Folio
+    steps:
+      - name: Verify native run and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=543e1ca0f87ed505691f6d55e45f0170b831ddf9
+          gh api repos/zel0th/Folio/actions/runs/53283671365 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .run_attempt == 1 and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          gh api repos/zel0th/Folio/actions/runs/53283671365/attempts/1/jobs > jobs.json
+          jq -e 'any(.jobs[]; .id == 165011936168 and .name == "macos-27-preview" and .conclusion == "success" and any(.steps[]; .name == "Actual attached native duplicate sheet; three pointer repeats and exact AX leaves" and .conclusion == "success") and any(.steps[]; .name == "Full regression tests including NSTableView warning gate" and .conclusion == "success") and any(.steps[]; .name == "Verify native EPUBCheck and isolated helper" and .conclusion == "success") and any(.steps[]; .name == "Verify package and checksum (no release)" and .conclusion == "success") and any(.steps[]; .name == "Build and verify ARM64 application" and .conclusion == "success") and any(.steps[]; .name == "Launch native application with disposable books" and .conclusion == "success") and all(.steps[]; .conclusion == "success" or (.name == "Save diagnostic helper if the isolated check fails" and .conclusion == "skipped")))' jobs.json >/dev/null
+          download_verified() {
+            local id="$1" size="$2" digest="$3" file="$4" name="$5"
+            gh api "repos/zel0th/Folio/actions/artifacts/${id}" > meta.json
+            jq -e --arg sha "$sha" --arg digest "sha256:$digest" --argjson size "$size" --arg name "$name" '.workflow_run.id == 53283671365 and .workflow_run.head_sha == $sha and .expired == false and .name == $name and .size_in_bytes == $size and .digest == $digest' meta.json >/dev/null
+            gh api "repos/zel0th/Folio/actions/artifacts/${id}/zip" > "$file"
+            echo "$digest  $file" | sha256sum -c
+            unzip -tq "$file"
+          }
+          download_verified 18461590302 288478060 10ffd684b05d3d1fc283cc3726e4a8ba13ff75278b76e0ce0c8331239acd7232 preview.zip Folio-0.4.14-preview-macOS-27-arm64
+          download_verified 18460262281 494676 9090968b44dd5a03f46ed6f1266e34fa5dec75ae62cb212ce1ce9676bcefc22a probe.zip Folio-0.4.14-native-duplicate-repeat
+          download_verified 18461335937 2756413 4eb7324780564881c21fa3f841a4dd3a1ec5aa921213cedc68d6b771a25f8c14 layout.zip Folio-0.4.14-layout-macOS-27
+          download_verified 18459884891 52835 ee8e6bcf34441cbf584bfc900e04a95de7bd30e3b9542a1dd94911a8ca1c0484 epubcheck.zip EPUBCheck-parity-macOS-27
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == ['Folio-0.4.14-macOS-arm64.zip','SHA256SUMS.txt'], z.namelist()
+              z.extractall('release')
+          PY
+          cd release
+          test "$(wc -l < SHA256SUMS.txt)" = 1
+          grep -Fx '02b220c937b0bc039faf40c9177de749f112c60ae4706bfbfb8a1d9bd87267ef  Folio-0.4.14-macOS-arm64.zip' SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(stat -c %s Folio-0.4.14-macOS-arm64.zip)" = 289431739
+          echo 'bd6f2e342e0e8284a10c57b596d732ebd518171cd733b8e0b9bf1e38281b834d  SHA256SUMS.txt' | sha256sum -c
+          unzip -tq Folio-0.4.14-macOS-arm64.zip
+          python3 - <<'PY'
+          import hashlib, plistlib, zipfile
+          with zipfile.ZipFile('Folio-0.4.14-macOS-arm64.zip') as z:
+              root='Folio-0.4.14/Folio.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleIdentifier']=='com.zel0th.Folio'
+              assert p['CFBundleShortVersionString']=='0.4.14'
+              assert str(p['CFBundleVersion'])=='21'
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+              assert z.read(root+'MacOS/Folio')[:8].hex()=='cffaedfe0c000001'
+              assert root+'Resources/AppIcon.icns' in z.namelist()
+              assert root+'Resources/EPUBCheck/NOTICES.md' in z.namelist()
+              assert z.read(root+'Resources/EPUBCheck/bin/epubcheck')[:8].hex()=='cffaedfe0c000001'
+              assert root+'Resources/EPUBCheck/licenses/GraalVM/LICENSE_NATIVEIMAGE.txt' in z.namelist()
+              src='Folio-0.4.14/ThirdPartySources/'
+              lines=z.read(src+'SHA256SUMS.txt').decode().splitlines()
+              expected={'epubcheck-source.tar.gz','graal-source.tar.gz','labs-openjdk-source.tar.gz','Saxon-HE-11.4-sources.jar','graalvm-jdk-src.zip','graalvm-svm-src.zip','native-reachability-metadata.json'}
+              assert len(lines)==len(expected) and {line.split()[1] for line in lines}==expected
+              for line in lines:
+                  digest,name=line.split()
+                  with z.open(src+name) as stream:
+                      actual=hashlib.sha256()
+                      for chunk in iter(lambda:stream.read(1024*1024),b''):
+                          actual.update(chunk)
+                      assert actual.hexdigest()==digest, name
+          PY
+          cd ..
+          unzip -p probe.zip comparison.json > release/duplicate-repeat-report.json
+          unzip -p probe.zip large-ru-captures/empty-duplicate-sheet.png > release/duplicate-review-ru.png
+          unzip -p layout.zip AppIcon.iconset/icon_512x512@2x.png > release/app-icon.png
+          unzip -p layout.zip LayoutSnapshots/library-light.png > release/library-light.png
+          echo 'f1728359a615166f72e2f471f53b3d6aae6c4d459779b9a921ebfe805bc400a5  release/duplicate-repeat-report.json' | sha256sum -c
+          echo '0b8b7f773d8a771d3e42266395fb594cebe599b83fda117a578f833ede93676e  release/duplicate-review-ru.png' | sha256sum -c
+          echo '8b00a8cc1b495bc6ca6c8f0a4297355b280dccc4017e4223d3b309b3113a1692  release/app-icon.png' | sha256sum -c
+          echo '2000884c67ffcfb368c30e5330b6e8296906837bb2efcf0471980e2148dab038  release/library-light.png' | sha256sum -c
+          python3 - <<'PY'
+          import json, zipfile
+          r=json.load(open('release/duplicate-repeat-report.json'))
+          assert r['diagnostic_source']=='543e1ca0f87ed505691f6d55e45f0170b831ddf9'
+          assert r['result']=='candidate_repeat_and_ax_pass'
+          assert r['external_permission_preflight']['status']=='trusted'
+          assert len(r['runs'])==2 and all(x['local_passed'] and x['local_semantic_verified'] and x['external_verified'] and len(x['external_results'])==4 and not x['missing_expected_screenshots'] for x in r['runs'])
+          assert {(tuple(x['requested_geometry']),x['requested_language']) for x in r['runs']}=={((1710,1072),'ru'),((1024,712),'en')}
+          with zipfile.ZipFile('epubcheck.zip') as z:
+              rows=[json.loads(s) for s in z.read('comparison.jsonl').decode().splitlines()]
+              assert len(rows)==471 and all(x['match'] and x['unchanged'] and x['exact_messages_counts'] for x in rows)
+          PY
+      - name: Publish only after remote asset verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.4.14
+          sha=543e1ca0f87ed505691f6d55e45f0170b831ddf9
+          if gh release view "$tag" >/dev/null 2>&1 || gh api repos/zel0th/Folio/git/ref/tags/"$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - Доступные названия для трёх видов библиотеки: обложки, дерево книг и дерево с обложками.
+          - Кнопка инспектора точно сообщает, будут ли показаны или скрыты сведения о книге. Подписи локализованы во всех поддерживаемых языках.
+          - Чтение, редактирование, поиск дубликатов и сохранение EPUB не изменены.
+          ## English
+          - Accessible labels for cover, tree, and cover-tree library views.
+          - Localized inspector show/hide labels.
+          - Reading, editing, duplicate search and EPUB saving remain unchanged.
+          ## Verification
+          [Native macOS 27 Apple Silicon run](https://github.com/zel0th/Folio/actions/runs/53283671365), attempt 1: 18 native resize/appearance cycles, 223 display turns, pointer-driven duplicate repeats and independent accessibility checks in Russian and English on a 300-book synthetic library, 471 matching EPUBCheck cases, 38 bundled validation checks, 12 repeated validation actions and four disposable application launches. ARM64 package with strict ad hoc signature verification; not Apple-notarized. All screenshots and fixture reports are synthetic; the owner's actual library and larger display were not used.
+          ![Library](https://github.com/zel0th/Folio/releases/download/v0.4.14/library-light.png)
+          ![Native duplicate review](https://github.com/zel0th/Folio/releases/download/v0.4.14/duplicate-review-ru.png)
+          NOTES
+          gh release create "$tag" release/Folio-0.4.14-macOS-arm64.zip release/SHA256SUMS.txt release/app-icon.png release/duplicate-review-ru.png release/duplicate-repeat-report.json release/library-light.png --target "$sha" --title 'Folio 0.4.14 — Accessible library controls' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/Folio/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.4.14" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api repos/zel0th/Folio/releases/"$rid" > draft.json
+          jq -e --arg sha "$sha" --arg tag "$tag" '.draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == true' draft.json >/dev/null
+          gh api repos/zel0th/Folio/releases/"$rid"/assets > assets.json
+          jq -e 'length == 6 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease
+          gh api repos/zel0th/Folio/git/ref/tags/"$tag" > tag.json
+          jq -e --arg sha "$sha" '.object.type == "commit" and .object.sha == $sha' tag.json >/dev/null
+          gh api repos/zel0th/Folio/releases/tags/"$tag" > published.json
+          jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == true and (.assets | length == 6)' published.json >/dev/null
+          jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}' published.json
